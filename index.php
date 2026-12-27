@@ -19,6 +19,137 @@ $eventOne = strtotime('+1 day');
 $eventTwo = strtotime('+2 days');
 $eventThree = strtotime('+5 days');
 ?>
+<?php if (!$currentUser): ?>
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080d18">
+    <meta name="description" content="Manage your business, collaborate with your team, and get more done with BIZCORE.">
+    <title>BIZCORE — Your Business, Powered by AI</title>
+    <link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body class="landing-page">
+    <div class="landing-glow landing-glow-one" aria-hidden="true"></div>
+    <div class="landing-glow landing-glow-two" aria-hidden="true"></div>
+    <header class="landing-header">
+        <a class="landing-brand" href="./" aria-label="BIZCORE home"><span>BIZ</span><strong>CORE</strong></a>
+        <nav class="landing-nav" aria-label="Main navigation">
+            <a href="#faq">FAQ</a>
+            <a href="#plans">Plans</a>
+            <a class="landing-login" href="account.php?action=login">Login</a>
+            <a class="landing-button landing-button-small" href="account.php?action=register">Get Started FREE</a>
+        </nav>
+    </header>
+
+    <main class="landing-main">
+        <section class="landing-hero">
+            <div class="landing-hero-copy">
+                <div class="landing-eyebrow"><span></span> THE BUSINESS WORKSPACE, REIMAGINED</div>
+                <h1>Your Business.<br><span>Powered by AI.</span></h1>
+                <p>A powerful, all-in-one platform to manage your business, collaborate with your team, and get more done — faster.</p>
+                <div class="landing-actions">
+                    <a class="landing-button" href="account.php?action=register">Get Started FREE <span aria-hidden="true">→</span></a>
+                    <a class="landing-secondary-link" href="#workspace">Learn More <span aria-hidden="true">↓</span></a>
+                </div>
+            </div>
+
+            <section class="workspace-showcase" id="workspace" aria-label="BIZCORE workspace preview">
+                <div class="showcase-light" aria-hidden="true"></div>
+                <div class="laptop">
+                    <div class="laptop-screen">
+                        <div class="dashboard-preview">
+                        <aside class="preview-sidebar">
+                            <a class="preview-brand" href="./"><span>BIZ</span><strong>CORE</strong></a>
+                            <span class="preview-label">WORKSPACE</span>
+                            <span class="preview-nav-item preview-nav-active"><i>▦</i> Overview</span>
+                            <span class="preview-nav-item"><i>✦</i> Assistant</span>
+                            <span class="preview-nav-item"><i>▣</i> Calendar</span>
+                            <span class="preview-nav-item"><i>◈</i> Messenger</span>
+                            <span class="preview-nav-item"><i>▤</i> Storage</span>
+                            <div class="preview-sidebar-user"><span>JD</span><strong>Jordan Davis<small>My workspace</small></strong></div>
+                        </aside>
+                        <div class="preview-content">
+                            <div class="preview-topbar"><span>Workspace <b>/</b> Overview</span><span class="preview-topbar-right">⌕　 Search　　◉　 <i>JD</i></span></div>
+                            <div class="preview-welcome"><div><span>MONDAY, JUNE 16</span><h2>Good morning, Jordan <em>✦</em></h2><p>Everything you need, all in one place.</p></div><span class="preview-date">☼　Today</span></div>
+                            <div class="preview-metrics">
+                                <div><span>Storage used</span><strong>2.4 <small>GB</small></strong><i class="meter"><b></b></i></div>
+                                <div><span>Team members</span><strong>08</strong><small class="metric-foot">Your growing team</small></div>
+                                <div><span>Upcoming events</span><strong>04</strong><small class="metric-foot">Next 7 days</small></div>
+                            </div>
+                            <div class="preview-lower">
+                                <section class="preview-apps">
+                                    <div class="preview-section-heading"><strong>Your apps</strong><span>View all ↗</span></div>
+                                    <div class="preview-app-grid">
+                                        <div><i class="app-assistant">✦</i><span>Assistant</span></div>
+                                        <div><i class="app-messenger">◉</i><span>Messenger</span></div>
+                                        <div><i class="app-calendar">▣</i><span>Calendar</span></div>
+                                        <div><i class="app-storage">▤</i><span>Storage</span></div>
+                                        <div><i class="app-wordbase">W</i><span>WordBase</span></div>
+                                        <div><i class="app-spreadsheets">▦</i><span>Spreadsheets</span></div>
+                                        <div><i class="app-appzone">◈</i><span>AppZone</span></div>
+                                        <div><i class="app-notes">▧</i><span>Notes</span></div>
+                                        <div><i class="app-contacts">♧</i><span>Contacts</span></div>
+                                    </div>
+                                </section>
+                                <section class="preview-activity">
+                                    <div class="preview-section-heading"><strong>Recent activity</strong><span>•••</span></div>
+                                    <div class="activity-entry"><i class="activity-calendar">▣</i><span><strong>Lunch with Jim</strong><small>Calendar event</small></span><time>12:30 PM</time></div>
+                                    <div class="activity-entry"><i class="activity-notes">▧</i><span><strong>Shopping list added</strong><small>Notes</small></span><time>10:12 AM</time></div>
+                                    <div class="activity-entry"><i class="activity-music">♫</i><span><strong>Music File Added</strong><small>Always.mp3</small></span><time>Yesterday</time></div>
+                                    <div class="activity-entry"><i class="activity-folder">▰</i><span><strong>New Folder Created</strong><small>Projects</small></span><time>Yesterday</time></div>
+                                </section>
+                            </div>
+                        </div>
+                        </div>
+                    </div>
+                    <div class="laptop-base"><span></span></div>
+                </div>
+                <div class="showcase-caption"><span class="caption-pulse"></span> YOUR WHOLE WORKDAY. ONE WORKSPACE.</div>
+            </section>
+        </section>
+
+        <section class="landing-features" aria-label="BIZCORE features">
+            <span>Secure Cloud Storage</span><i>✦</i>
+            <span>Smart Calendar &amp; Reminders</span><i>✦</i>
+            <span>Team Collaboration</span><i>✦</i>
+            <span>Powerful Apps &amp; Extensions</span><i>✦</i>
+            <span>Built-in AI Assistant</span>
+        </section>
+
+        <section class="landing-bottom" id="plans">
+            <div>
+                <span class="landing-eyebrow">ONE PLACE TO MAKE IT HAPPEN</span>
+                <h2>Make room for what’s next.</h2>
+                <p>Bring your tools, team, and ideas together in BIZCORE.</p>
+            </div>
+            <a class="landing-button" href="account.php?action=register">Get Started FREE <span aria-hidden="true">→</span></a>
+        </section>
+
+        <section class="landing-faq" id="faq">
+            <div><span class="landing-eyebrow">GOOD TO KNOW</span><h2>Frequently asked questions</h2></div>
+            <div class="faq-list">
+                <details><summary>What is BIZCORE?</summary><p>BIZCORE is an all-in-one business workspace for managing work, collaborating with your team, and getting help from built-in AI.</p></details>
+                <details><summary>What can I do in my workspace?</summary><p>Bring together your calendar, messages, files, notes, contacts, documents, spreadsheets, and more in one place.</p></details>
+                <details><summary>How do I get started?</summary><p>Create your account to get started with BIZCORE.</p></details>
+            </div>
+        </section>
+    </main>
+
+    <footer class="landing-footer">
+        <a class="landing-brand" href="./" aria-label="BIZCORE home"><span>BIZ</span><strong>CORE</strong></a>
+        <div class="landing-footer-meta">
+            <span>© 2027 BizcoreCMS.com, All Rights Reserved</span>
+            <nav class="landing-footer-links" aria-label="Legal">
+                <a href="account.php?page=privacy">Privacy</a>
+                <a href="account.php?page=terms">Terms</a>
+            </nav>
+        </div>
+    </footer>
+</body>
+</html>
+<?php exit; endif; ?>
 <!doctype html>
 <html lang="en">
 <head>

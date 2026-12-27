@@ -8,6 +8,10 @@ require_once __DIR__ . '/lib/email.php';
 bizcore_start_session();
 
 $action = (string) ($_GET['action'] ?? 'login');
+$page = (string) ($_GET['page'] ?? '');
+if ($page === 'privacy' || $page === 'terms') {
+    $action = $page;
+}
 $errors = [];
 $message = '';
 $devVerificationUrl = '';
@@ -177,7 +181,7 @@ if ($action === 'logout') {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $action === 'register' ? 'Create account' : 'Sign in' ?> — BIZCORE</title>
+    <title><?= $action === 'register' ? 'Create account' : ($action === 'privacy' ? 'Privacy Policy' : ($action === 'terms' ? 'Terms of Service' : 'Sign in')) ?> — BIZCORE</title>
     <link rel="stylesheet" href="assets/css/app.css">
 </head>
 <body class="auth-page">
@@ -199,6 +203,26 @@ if ($action === 'logout') {
                     <p class="auth-eyebrow">CREATE YOUR ACCOUNT</p>
                     <h2>Join BIZCORE</h2>
                     <p class="auth-subtitle">Start with a 30-day Free Trial.</p>
+                <?php elseif ($action === 'privacy'): ?>
+                    <a class="auth-back" href="./">← Back to BIZCORE</a>
+                    <p class="auth-eyebrow">LEGAL</p>
+                    <h2>Privacy Policy</h2>
+                    <div class="auth-policy">
+                        <p>BIZCORE respects your privacy and handles account and workspace data with care.</p>
+                        <p>We use the information you provide to operate your account, deliver requested services, secure the platform, and communicate essential account updates.</p>
+                        <p>We do not sell personal information. We may use trusted service providers only where needed to provide BIZCORE features, subject to appropriate data protections.</p>
+                        <p>You may request access to or deletion of your account information by contacting the BIZCORE support team.</p>
+                    </div>
+                <?php elseif ($action === 'terms'): ?>
+                    <a class="auth-back" href="./">← Back to BIZCORE</a>
+                    <p class="auth-eyebrow">LEGAL</p>
+                    <h2>Terms of Service</h2>
+                    <div class="auth-policy">
+                        <p>By using BIZCORE, you agree to use the service lawfully and to protect your account credentials.</p>
+                        <p>You retain ownership of the content you add to BIZCORE. You grant us permission to process that content only to provide, secure, improve, and support the service.</p>
+                        <p>Subscriptions, trials, and paid features may be subject to additional billing terms presented when you purchase or upgrade a plan.</p>
+                        <p>We may suspend access that violates these terms or places the security or integrity of the platform at risk.</p>
+                    </div>
                 <?php elseif ($action === 'verify'): ?>
                     <p class="auth-eyebrow">VERIFY YOUR EMAIL</p>
                     <h2>Check your inbox</h2>
