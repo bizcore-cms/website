@@ -3,6 +3,7 @@ require_once __DIR__ . '/lib/auth.php';
 bizcore_start_session();
 
 $currentUser = bizcore_current_user();
+$showDashboard = $currentUser && (($_GET['view'] ?? '') === 'dashboard');
 
 if (($_GET['action'] ?? '') === 'verify-email') {
     header('Location: account.php?' . $_SERVER['QUERY_STRING']);
@@ -19,7 +20,7 @@ $eventOne = strtotime('+1 day');
 $eventTwo = strtotime('+2 days');
 $eventThree = strtotime('+5 days');
 ?>
-<?php if (!$currentUser): ?>
+<?php if (!$showDashboard): ?>
 <!doctype html>
 <html lang="en">
 <head>
@@ -28,7 +29,7 @@ $eventThree = strtotime('+5 days');
     <meta name="theme-color" content="#080d18">
     <meta name="description" content="Manage your business, collaborate with your team, and get more done with BIZCORE.">
     <title>BIZCORE — Your Business, Powered by AI</title>
-    <link rel="stylesheet" href="assets/css/app.css">
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227">
 </head>
 <body class="landing-page">
     <div class="landing-glow landing-glow-one" aria-hidden="true"></div>
@@ -38,8 +39,13 @@ $eventThree = strtotime('+5 days');
         <nav class="landing-nav" aria-label="Main navigation">
             <a href="#faq">FAQ</a>
             <a href="#plans">Plans</a>
-            <a class="landing-login" href="account.php?action=login">Login</a>
-            <a class="landing-button landing-button-small" href="account.php?action=register">Get Started FREE</a>
+            <?php if ($currentUser): ?>
+                <a class="landing-login" href="?view=dashboard">Dashboard</a>
+                <a class="landing-button landing-button-small" href="?view=dashboard">Open Dashboard</a>
+            <?php else: ?>
+                <a class="landing-login" href="account.php?action=login">Login</a>
+                <a class="landing-button landing-button-small" href="account.php?action=register">Get Started FREE</a>
+            <?php endif; ?>
         </nav>
     </header>
 
@@ -50,7 +56,7 @@ $eventThree = strtotime('+5 days');
                 <h1>Your Business.<br><span>Powered by AI.</span></h1>
                 <p>A powerful, all-in-one platform to manage your business, collaborate with your team, and get more done — faster.</p>
                 <div class="landing-actions">
-                    <a class="landing-button" href="account.php?action=register">Get Started FREE <span aria-hidden="true">→</span></a>
+                    <a class="landing-button" href="<?= $currentUser ? '?view=dashboard' : 'account.php?action=register' ?>"><?= $currentUser ? 'Open Dashboard' : 'Get Started FREE' ?> <span aria-hidden="true">→</span></a>
                     <a class="landing-secondary-link" href="#workspace">Learn More <span aria-hidden="true">↓</span></a>
                 </div>
             </div>
@@ -124,7 +130,7 @@ $eventThree = strtotime('+5 days');
                 <h2>Make room for what’s next.</h2>
                 <p>Bring your tools, team, and ideas together in BIZCORE.</p>
             </div>
-            <a class="landing-button" href="account.php?action=register">Get Started FREE <span aria-hidden="true">→</span></a>
+            <a class="landing-button" href="<?= $currentUser ? '?view=dashboard' : 'account.php?action=register' ?>"><?= $currentUser ? 'Open Dashboard' : 'Get Started FREE' ?> <span aria-hidden="true">→</span></a>
         </section>
 
         <section class="landing-faq" id="faq">
@@ -158,8 +164,8 @@ $eventThree = strtotime('+5 days');
     <meta name="theme-color" content="#f4f6fa">
     <meta name="description" content="A preview of the BIZCORE business workspace dashboard.">
     <title>Dashboard — BIZCORE</title>
-    <link rel="stylesheet" href="assets/css/app.css">
-    <script src="assets/js/app.js" defer></script>
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227">
+    <script src="assets/js/app.js?v=20261227" defer></script>
 </head>
 <body>
     <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">

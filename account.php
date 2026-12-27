@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($postAction === 'login') {
             try {
                 bizcore_login((string) ($_POST['email'] ?? ''), (string) ($_POST['password'] ?? ''));
-                header('Location: ' . bizcore_app_url(''));
+                header('Location: ' . bizcore_app_url('?view=dashboard'));
                 exit;
             } catch (RuntimeException $exception) {
                 $errors[] = $exception->getMessage();
@@ -182,7 +182,7 @@ if ($action === 'logout') {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $action === 'register' ? 'Create account' : ($action === 'privacy' ? 'Privacy Policy' : ($action === 'terms' ? 'Terms of Service' : 'Sign in')) ?> — BIZCORE</title>
-    <link rel="stylesheet" href="assets/css/app.css">
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227">
 </head>
 <body class="auth-page">
     <main class="auth-layout">
