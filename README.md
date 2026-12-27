@@ -223,6 +223,8 @@ Requirements:
 
 Do not use the user's email address as their public username.
 
+Users can sign in with either their email address or their case-sensitive username. The configured administrator can sign in through the same login form using `ADMIN_EMAIL` and `ADMIN_PASSWORD` from the server environment or the project-root `.env` file. Keep `.env` private and do not commit it. Administrator credentials are checked separately from member accounts and do not require email verification.
+
 ### Account types
 
 There are three primary account roles:

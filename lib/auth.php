@@ -32,8 +32,95 @@ function bizcore_verify_csrf(): bool
     return $provided !== '' && hash_equals(bizcore_csrf_token(), $provided);
 }
 
+function bizcore_admin_config_value(string $key): ?string
+{
+    if (!in_array($key, ['ADMIN_NAME', 'ADMIN_EMAIL', 'ADMIN_PASSWORD'], true)) {
+        throw new InvalidArgumentException('Unsupported admin configuration key.');
+    }
+
+    $value = getenv($key);
+    if ($value !== false) {
+        return $value;
+    }
+    if (isset($_SERVER[$key])) {
+        return (string) $_SERVER[$key];
+    }
+    if (isset($_ENV[$key])) {
+        return (string) $_ENV[$key];
+    }
+
+    $envFile = dirname(__DIR__) . '/.env';
+    if (!is_readable($envFile)) {
+        return null;
+    }
+
+    $lines = file($envFile, FILE_IGNORE_NEW_LINES);
+    if ($lines === false) {
+        return null;
+    }
+    foreach ($lines as $line) {
+        if (!preg_match('/^\s*' . preg_quote($key, '/') . '\s*=\s*(.*?)\s*$/', $line, $matches)) {
+            continue;
+        }
+
+        $value = $matches[1];
+        if (strlen($value) >= 2 && $value[0] === '"' && str_ends_with($value, '"')) {
+            return stripcslashes(substr($value, 1, -1));
+        }
+        if (strlen($value) >= 2 && $value[0] === "'" && str_ends_with($value, "'")) {
+            return substr($value, 1, -1);
+        }
+
+        $value = preg_replace('/\s+#.*$/', '', $value);
+        return trim((string) $value);
+    }
+
+    return null;
+}
+
+function bizcore_admin_config(): ?array
+{
+    $email = bizcore_admin_config_value('ADMIN_EMAIL');
+    $password = bizcore_admin_config_value('ADMIN_PASSWORD');
+    if ($email === null || $password === null || trim($email) === '' || $password === '') {
+        return null;
+    }
+
+    $email = strtolower(trim($email));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return null;
+    }
+
+    return [
+        'name' => trim(bizcore_admin_config_value('ADMIN_NAME') ?? '') ?: 'BIZCORE Admin',
+        'email' => $email,
+        'password' => $password,
+    ];
+}
+
+function bizcore_admin_user(array $config): array
+{
+    return [
+        'id' => 0,
+        'first_name' => $config['name'],
+        'last_name' => '',
+        'email' => $config['email'],
+        'username' => 'ADMIN',
+        'primary_role' => 'admin',
+        'active_workspace_id' => null,
+    ];
+}
+
 function bizcore_current_user(): ?array
 {
+    if (!empty($_SESSION['admin_authenticated'])) {
+        $config = bizcore_admin_config();
+        if ($config && hash_equals($config['email'], (string) ($_SESSION['admin_email'] ?? ''))) {
+            return bizcore_admin_user($config);
+        }
+        unset($_SESSION['admin_authenticated'], $_SESSION['admin_email']);
+    }
+
     if (empty($_SESSION['user_id'])) {
         return null;
     }
@@ -46,11 +133,24 @@ function bizcore_current_user(): ?array
 function bizcore_random_username(int $length = 10): string
 {
     $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    $username = '';
-    for ($index = 0; $index < $length; $index++) {
-        $username .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+    if ($length < 3 || $length > 10) {
+        throw new InvalidArgumentException('Usernames must be between 3 and 10 characters.');
     }
-    return $username;
+
+    $username = [
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[random_int(0, 25)],
+        'abcdefghijklmnopqrstuvwxyz'[random_int(0, 25)],
+        '0123456789'[random_int(0, 9)],
+    ];
+    for ($index = 3; $index < $length; $index++) {
+        $username[] = $alphabet[random_int(0, strlen($alphabet) - 1)];
+    }
+    for ($index = $length - 1; $index > 0; $index--) {
+        $swapIndex = random_int(0, $index);
+        [$username[$index], $username[$swapIndex]] = [$username[$swapIndex], $username[$index]];
+    }
+
+    return implode('', $username);
 }
 
 function bizcore_register_user(string $firstName, string $lastName, string $email, string $password): array
@@ -60,6 +160,7 @@ function bizcore_register_user(string $firstName, string $lastName, string $emai
     $now = gmdate('Y-m-d H:i:s');
 
     $database->beginTransaction();
+    $userId = 0;
     try {
         for ($attempt = 0; $attempt < 20; $attempt++) {
             $username = bizcore_random_username();
@@ -79,6 +180,7 @@ function bizcore_register_user(string $firstName, string $lastName, string $emai
                     $now,
                     $now,
                 ]);
+                $userId = (int) $database->lastInsertId();
                 break;
             } catch (PDOException $exception) {
                 $message = $exception->getMessage();
@@ -93,7 +195,6 @@ function bizcore_register_user(string $firstName, string $lastName, string $emai
             }
         }
 
-        $userId = (int) $database->lastInsertId();
         if ($userId < 1) {
             throw new RuntimeException('Unable to generate a unique username.');
         }
@@ -183,19 +284,43 @@ function bizcore_verify_email(string $token): bool
     }
 }
 
-function bizcore_login(string $email, string $password): array
+function bizcore_login(string $identifier, string $password): array
 {
-    $statement = bizcore_database()->prepare('SELECT * FROM users WHERE email = ?');
-    $statement->execute([strtolower(trim($email))]);
+    $identifier = trim($identifier);
+    $admin = bizcore_admin_config();
+    if ($admin && strtolower($identifier) === $admin['email']) {
+        if (!hash_equals($admin['password'], $password)) {
+            throw new RuntimeException('The username/email or password is incorrect.');
+        }
+
+        session_regenerate_id(true);
+        unset($_SESSION['user_id']);
+        $_SESSION['admin_authenticated'] = true;
+        $_SESSION['admin_email'] = $admin['email'];
+        return bizcore_admin_user($admin);
+    }
+
+    $database = bizcore_database();
+    if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
+        $statement = $database->prepare('SELECT * FROM users WHERE email = ?');
+        $statement->execute([strtolower($identifier)]);
+    } else {
+        $usernameCondition = $database->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'BINARY username = BINARY ?'
+            : 'username = ?';
+        $statement = $database->prepare('SELECT * FROM users WHERE ' . $usernameCondition);
+        $statement->execute([$identifier]);
+    }
     $user = $statement->fetch();
     if (!$user || !password_verify($password, $user['password_hash'])) {
-        throw new RuntimeException('The email or password is incorrect.');
+        throw new RuntimeException('The username/email or password is incorrect.');
     }
     if (empty($user['email_verified_at'])) {
         throw new RuntimeException('Please verify your email address before signing in.');
     }
 
     session_regenerate_id(true);
+    unset($_SESSION['admin_authenticated'], $_SESSION['admin_email']);
     $_SESSION['user_id'] = (int) $user['id'];
     return $user;
 }

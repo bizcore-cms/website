@@ -58,7 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     $registration = bizcore_register_user($firstName, $lastName, $email, $password);
                     bizcore_send_verification_email(strtolower(trim($email)), $firstName, $registration['token']);
-                    $message = 'Account created. Check your email to verify your address.';
+                    $message = 'Account created. Your username is ' . $registration['username'] . '. Check your email to verify your address.';
                     $devVerificationUrl = bizcore_app_url('?action=verify-email&token=' . urlencode($registration['token']));
                     $action = 'verify';
                 } catch (Throwable $exception) {
@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         } elseif ($postAction === 'login') {
             try {
-                bizcore_login((string) ($_POST['email'] ?? ''), (string) ($_POST['password'] ?? ''));
+                bizcore_login((string) ($_POST['identifier'] ?? $_POST['email'] ?? ''), (string) ($_POST['password'] ?? ''));
                 header('Location: ' . bizcore_app_url('?view=dashboard'));
                 exit;
             } catch (RuntimeException $exception) {
@@ -296,7 +296,7 @@ if ($action === 'logout') {
                     <form method="post" class="auth-form">
                         <input type="hidden" name="action" value="login">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bizcore_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                        <label>Email address<input type="email" name="email" autocomplete="email" required></label>
+                        <label>Username or email<input type="text" name="identifier" autocomplete="username" required></label>
                         <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
                         <button class="auth-submit" type="submit">Sign in</button>
                     </form>
