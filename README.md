@@ -225,6 +225,18 @@ Do not use the user's email address as their public username.
 
 Users can sign in with either their email address or their case-sensitive username. The configured administrator can sign in through the same login form using `ADMIN_EMAIL` and `ADMIN_PASSWORD` from the server environment or the project-root `.env` file. Keep `.env` private and do not commit it. Administrator credentials are checked separately from member accounts and do not require email verification.
 
+After the first verified sign-in, members complete a 10-step onboarding flow before opening the dashboard. It collects the account/company name, optional company address and phone, company email, optional website and social links, personal name and email, mobile phone, and an optional profile image. Company and personal email default to the login email, with an option to use a different address. The member's generated username is shown as their BIZCORE ID. Uploaded profile images are limited to JPEG, PNG, or WebP and stored outside the public web root.
+
+### Administrator login setup
+
+Copy `.env.example` to `.env` only if a project-root `.env` file does not already exist. Keep any existing settings, then set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `.env`. Use an email address you control and generate a unique password locally:
+
+```sh
+php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'
+```
+
+Paste the generated value into `ADMIN_PASSWORD` without sharing or committing it. The administrator can then sign in through `account.php?action=login`; no default administrator account is created when these settings are blank or invalid.
+
 ### Account types
 
 There are three primary account roles:

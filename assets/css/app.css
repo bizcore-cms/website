@@ -50,6 +50,7 @@ button { color: inherit; }
 .sidebar-bottom .nav-item { height: 38px; }
 .sidebar-profile { display: flex; align-items: center; gap: 9px; margin-top: 13px; padding: 13px 5px 0; border-top: 1px solid #ffffff16; }
 .profile-avatar { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #f5c2a0, #da8d72); color: #59382d; font-size: 10px; font-weight: 700; }
+.profile-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .profile-menu { margin-left: auto; color: #aaaeb5 !important; }
 
 .assistant-drawer { position: fixed; inset: 0 auto 0 72px; z-index: 19; display: flex; width: 264px; flex-direction: column; padding: 25px 16px 16px; border-right: 1px solid #e2e4e8; background: #f0f1f3; color: #30343a; }
@@ -722,6 +723,173 @@ body.assistant-open .main-content { margin-left: 336px; }
     color: #737b87;
     font-size: 11px;
     overflow-wrap: anywhere;
+}
+
+.onboarding-progress {
+    height: 5px;
+    overflow: hidden;
+    margin: 21px 0 20px;
+    border-radius: 999px;
+    background: #edf1f5;
+}
+
+.onboarding-progress > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #397cc5, #70afe8);
+    transition: width .2s ease;
+}
+
+.onboarding-optional-badge {
+    display: inline-block;
+    padding: 3px 6px;
+    margin-left: 4px;
+    border-radius: 4px;
+    background: #edf3f8;
+    color: #788697;
+    font-size: 8px;
+    letter-spacing: .6px;
+    vertical-align: 1px;
+}
+
+.onboarding-id-card {
+    display: grid;
+    gap: 4px;
+    padding: 13px 15px;
+    margin-bottom: 19px;
+    border: 1px solid #dbe8f5;
+    border-radius: 9px;
+    background: #f4f9ff;
+}
+
+.onboarding-id-card > span {
+    color: #75879c;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.onboarding-id-card > strong {
+    color: #2f6ea9;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 17px;
+    letter-spacing: .4px;
+}
+
+.onboarding-id-card > small,
+.onboarding-hint,
+.onboarding-optional-note {
+    color: #8993a0;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.5;
+}
+
+.onboarding-form {
+    margin-top: 2px;
+}
+
+.onboarding-form textarea {
+    width: 100%;
+    min-height: 112px;
+    padding: 12px 14px;
+    border: 1px solid #dce3eb;
+    border-radius: 8px;
+    outline: 0;
+    background: #fbfcfe;
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    resize: vertical;
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+
+.onboarding-form textarea:focus {
+    border-color: #5791cb;
+    outline: 0;
+    background: #fff;
+    box-shadow: 0 0 0 4px #397cc51a;
+}
+
+.onboarding-check {
+    display: flex !important;
+    align-items: flex-start;
+    gap: 9px !important;
+    color: #566170 !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    line-height: 1.5;
+}
+
+.onboarding-check input {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    margin: 1px 0 0;
+    accent-color: var(--blue);
+}
+
+.onboarding-optional-note {
+    margin: -8px 0 0;
+}
+
+.onboarding-upload input[type="file"] {
+    height: auto !important;
+    padding: 12px;
+    border-style: dashed !important;
+    background: #fbfcfe;
+    cursor: pointer;
+}
+
+.onboarding-navigation {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 5px;
+}
+
+.onboarding-back {
+    min-width: 96px;
+    height: 44px;
+    padding: 0 13px;
+    border: 1px solid #dce3eb;
+    border-radius: 8px;
+    background: #fff;
+    color: #566170;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .16s ease, border-color .16s ease;
+}
+
+.onboarding-back:hover:not(:disabled) {
+    border-color: #bdcbd9;
+    background: #f8fafc;
+}
+
+.onboarding-back:disabled {
+    color: #aeb7c2;
+    cursor: not-allowed;
+}
+
+.onboarding-continue {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: auto;
+    min-width: 132px;
+    padding: 0 20px;
+    margin-left: auto;
+}
+
+.onboarding-continue span {
+    font-size: 16px;
+    font-weight: 400;
 }
 
 @media (max-width: 760px) {

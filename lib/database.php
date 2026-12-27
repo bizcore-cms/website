@@ -139,6 +139,23 @@ function bizcore_initialize_database(PDO $database): void
                 KEY idx_storage_drives_user (user_id),
                 CONSTRAINT fk_storage_drive_user FOREIGN KEY (user_id) REFERENCES users(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+            'CREATE TABLE IF NOT EXISTS onboarding_profiles (
+                user_id BIGINT UNSIGNED NOT NULL,
+                company_name VARCHAR(255) NOT NULL,
+                company_address TEXT NULL,
+                company_phone VARCHAR(50) NULL,
+                company_email VARCHAR(255) NOT NULL,
+                company_website VARCHAR(255) NULL,
+                social_media TEXT NULL,
+                personal_email VARCHAR(255) NOT NULL,
+                mobile_phone VARCHAR(50) NULL,
+                profile_image_filename VARCHAR(50) NULL,
+                completed_at DATETIME NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                PRIMARY KEY (user_id),
+                CONSTRAINT fk_onboarding_profile_user FOREIGN KEY (user_id) REFERENCES users(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
         ];
         foreach ($statements as $statement) {
             $database->exec($statement);
@@ -221,6 +238,22 @@ function bizcore_initialize_database(PDO $database): void
             deleted_at TEXT NULL,
             created_at TEXT NOT NULL,
             UNIQUE(user_id, drive_number),
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        );
+        CREATE TABLE IF NOT EXISTS onboarding_profiles (
+            user_id INTEGER PRIMARY KEY,
+            company_name TEXT NOT NULL,
+            company_address TEXT NULL,
+            company_phone TEXT NULL,
+            company_email TEXT NOT NULL,
+            company_website TEXT NULL,
+            social_media TEXT NULL,
+            personal_email TEXT NOT NULL,
+            mobile_phone TEXT NULL,
+            profile_image_filename TEXT NULL,
+            completed_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
             FOREIGN KEY(user_id) REFERENCES users(id)
         );
         CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);

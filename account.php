@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/lib/auth.php';
 require_once __DIR__ . '/lib/email.php';
+require_once __DIR__ . '/lib/onboarding.php';
 
 bizcore_start_session();
 
@@ -16,6 +17,72 @@ $errors = [];
 $message = '';
 $devVerificationUrl = '';
 $devResetUrl = '';
+$onboardingSteps = [
+    ['title' => 'Company name', 'description' => 'Choose the name for your BIZCORE account.', 'optional' => false],
+    ['title' => 'Company address', 'description' => 'Add your business address. You can leave this blank for now.', 'optional' => true],
+    ['title' => 'Main phone', 'description' => 'Add the main phone number for your company, or skip this step.', 'optional' => true],
+    ['title' => 'Company email', 'description' => 'Choose the email customers and partners should use to reach your company.', 'optional' => false],
+    ['title' => 'Company website', 'description' => 'Add your company website, or skip this step.', 'optional' => true],
+    ['title' => 'Social media', 'description' => 'Add social profiles for your company, or skip this step.', 'optional' => true],
+    ['title' => 'Your name', 'description' => 'Confirm the name on your personal profile.', 'optional' => false],
+    ['title' => 'Personal email', 'description' => 'Choose your contact email. It can be different from your login email.', 'optional' => false],
+    ['title' => 'Mobile phone', 'description' => 'Add a mobile number for your personal profile.', 'optional' => false],
+    ['title' => 'Profile image', 'description' => 'Add a photo so your team can recognize you, or skip and save.', 'optional' => true],
+];
+$onboardingUser = null;
+$onboardingStep = 0;
+$onboardingHighestStep = 0;
+$onboardingDraft = [];
+
+if ($action === 'profile-image') {
+    $imageUser = bizcore_current_user();
+    $imageProfile = $imageUser && (int) $imageUser['id'] > 0
+        ? bizcore_onboarding_profile((int) $imageUser['id'])
+        : null;
+    $filename = (string) ($imageProfile['profile_image_filename'] ?? '');
+    if (!preg_match('/^[a-f0-9]{32}\.(?:jpg|png|webp)$/', $filename)) {
+        http_response_code(404);
+        exit;
+    }
+
+    $imagePath = dirname(__DIR__) . '/private/profile-images/' . $filename;
+    if (!is_file($imagePath) || !is_readable($imagePath)) {
+        http_response_code(404);
+        exit;
+    }
+
+    $fileInfo = new finfo(FILEINFO_MIME_TYPE);
+    $mimeType = $fileInfo->file($imagePath);
+    if (!in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+        http_response_code(404);
+        exit;
+    }
+
+    header('Content-Type: ' . $mimeType);
+    header('Cache-Control: private, no-store, max-age=0');
+    header('X-Content-Type-Options: nosniff');
+    readfile($imagePath);
+    exit;
+}
+
+if ($action === 'onboarding') {
+    $onboardingUser = bizcore_current_user();
+    if (!$onboardingUser || (int) $onboardingUser['id'] < 1) {
+        header('Location: ' . bizcore_app_url('account.php?action=login'));
+        exit;
+    }
+    if (bizcore_onboarding_is_complete($onboardingUser)) {
+        header('Location: ' . bizcore_app_url('?view=dashboard'));
+        exit;
+    }
+
+    $onboardingDraft = bizcore_onboarding_draft($onboardingUser);
+    $onboardingHighestStep = bizcore_onboarding_highest_step($onboardingUser);
+    $requestedStep = filter_var($_GET['step'] ?? 0, FILTER_VALIDATE_INT);
+    $onboardingStep = $requestedStep === false
+        ? 0
+        : max(0, min($onboardingHighestStep, BIZCORE_ONBOARDING_STEP_COUNT - 1, $requestedStep));
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!bizcore_verify_csrf()) {
@@ -68,8 +135,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         } elseif ($postAction === 'login') {
             try {
-                bizcore_login((string) ($_POST['identifier'] ?? $_POST['email'] ?? ''), (string) ($_POST['password'] ?? ''));
-                header('Location: ' . bizcore_app_url('?view=dashboard'));
+                $authenticatedUser = bizcore_login(
+                    (string) ($_POST['identifier'] ?? $_POST['email'] ?? ''),
+                    (string) ($_POST['password'] ?? '')
+                );
+                $destination = (int) $authenticatedUser['id'] > 0
+                    && !bizcore_onboarding_is_complete($authenticatedUser)
+                    ? 'account.php?action=onboarding'
+                    : '?view=dashboard';
+                header('Location: ' . bizcore_app_url($destination));
                 exit;
             } catch (RuntimeException $exception) {
                 $errors[] = $exception->getMessage();
@@ -177,6 +251,231 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             }
+        } elseif ($postAction === 'onboarding') {
+            $onboardingUser = bizcore_current_user();
+            if (!$onboardingUser || (int) $onboardingUser['id'] < 1) {
+                header('Location: ' . bizcore_app_url('account.php?action=login'));
+                exit;
+            }
+            if (bizcore_onboarding_is_complete($onboardingUser)) {
+                header('Location: ' . bizcore_app_url('?view=dashboard'));
+                exit;
+            }
+
+            $onboardingDraft = bizcore_onboarding_draft($onboardingUser);
+            $onboardingHighestStep = bizcore_onboarding_highest_step($onboardingUser);
+            $postedStep = filter_var($_POST['step'] ?? null, FILTER_VALIDATE_INT);
+            if ($postedStep === false || $postedStep !== $onboardingStep) {
+                $errors[] = 'Your onboarding step could not be verified. Please continue from the current step.';
+            } elseif ($postedStep > $onboardingHighestStep) {
+                $errors[] = 'Complete each step in order.';
+            } else {
+                $onboardingStep = $postedStep;
+                $direction = (string) ($_POST['direction'] ?? '');
+                switch ($onboardingStep) {
+                    case 0:
+                        $onboardingDraft['company_name'] = trim((string) ($_POST['company_name'] ?? ''));
+                        if ($onboardingDraft['company_name'] === '') {
+                            $errors[] = 'Enter a company name.';
+                        } elseif (strlen($onboardingDraft['company_name']) > 255) {
+                            $errors[] = 'Company names must be 255 characters or fewer.';
+                        }
+                        break;
+                    case 1:
+                        $onboardingDraft['company_address'] = trim((string) ($_POST['company_address'] ?? ''));
+                        if (strlen($onboardingDraft['company_address']) > 2000) {
+                            $errors[] = 'Company addresses must be 2,000 characters or fewer.';
+                        }
+                        break;
+                    case 2:
+                        $onboardingDraft['company_phone'] = trim((string) ($_POST['company_phone'] ?? ''));
+                        if (strlen($onboardingDraft['company_phone']) > 50) {
+                            $errors[] = 'Phone numbers must be 50 characters or fewer.';
+                        }
+                        break;
+                    case 3:
+                        $onboardingDraft['company_email'] = isset($_POST['company_email_same_as_login'])
+                            ? strtolower((string) $onboardingUser['email'])
+                            : strtolower(trim((string) ($_POST['company_email'] ?? '')));
+                        if (strlen($onboardingDraft['company_email']) > 255) {
+                            $errors[] = 'Company email addresses must be 255 characters or fewer.';
+                        } elseif (!filter_var($onboardingDraft['company_email'], FILTER_VALIDATE_EMAIL)) {
+                            $errors[] = 'Enter a valid company email address.';
+                        }
+                        break;
+                    case 4:
+                        $website = trim((string) ($_POST['company_website'] ?? ''));
+                        if (strlen($website) > 255) {
+                            $errors[] = 'Website addresses must be 255 characters or fewer.';
+                        } elseif ($website !== '') {
+                            if (!preg_match('/^https?:\\/\\//i', $website)) {
+                                $website = 'https://' . $website;
+                            }
+                            if (!filter_var($website, FILTER_VALIDATE_URL)) {
+                                $errors[] = 'Enter a valid website address.';
+                            }
+                        }
+                        $onboardingDraft['company_website'] = $website;
+                        break;
+                    case 5:
+                        $onboardingDraft['social_media'] = trim((string) ($_POST['social_media'] ?? ''));
+                        if (strlen($onboardingDraft['social_media']) > 3000) {
+                            $errors[] = 'Social media links must be 3,000 characters or fewer.';
+                        }
+                        break;
+                    case 6:
+                        $onboardingDraft['first_name'] = trim((string) ($_POST['first_name'] ?? ''));
+                        $onboardingDraft['last_name'] = trim((string) ($_POST['last_name'] ?? ''));
+                        if ($onboardingDraft['first_name'] === '' || $onboardingDraft['last_name'] === '') {
+                            $errors[] = 'Enter your first and last name.';
+                        } elseif (strlen($onboardingDraft['first_name']) > 100 || strlen($onboardingDraft['last_name']) > 100) {
+                            $errors[] = 'Names must be 100 characters or fewer.';
+                        }
+                        break;
+                    case 7:
+                        $onboardingDraft['personal_email'] = isset($_POST['personal_email_same_as_login'])
+                            ? strtolower((string) $onboardingUser['email'])
+                            : strtolower(trim((string) ($_POST['personal_email'] ?? '')));
+                        if (strlen($onboardingDraft['personal_email']) > 255) {
+                            $errors[] = 'Personal email addresses must be 255 characters or fewer.';
+                        } elseif (!filter_var($onboardingDraft['personal_email'], FILTER_VALIDATE_EMAIL)) {
+                            $errors[] = 'Enter a valid personal email address.';
+                        }
+                        break;
+                    case 8:
+                        $onboardingDraft['mobile_phone'] = trim((string) ($_POST['mobile_phone'] ?? ''));
+                        if ($onboardingDraft['mobile_phone'] === '') {
+                            $errors[] = 'Enter your mobile phone number.';
+                        } elseif (strlen($onboardingDraft['mobile_phone']) > 50) {
+                            $errors[] = 'Mobile numbers must be 50 characters or fewer.';
+                        }
+                        break;
+                    case 9:
+                        break;
+                }
+
+                if ($direction === 'back') {
+                    if ($onboardingStep > 0) {
+                        bizcore_store_onboarding_draft($onboardingUser, $onboardingDraft, $onboardingHighestStep);
+                        header('Location: ' . bizcore_app_url('account.php?action=onboarding&step=' . ($onboardingStep - 1)));
+                        exit;
+                    }
+                    $errors[] = 'You are already on the first onboarding step.';
+                } elseif ($errors) {
+                    bizcore_store_onboarding_draft($onboardingUser, $onboardingDraft, $onboardingHighestStep);
+                } elseif ($direction === 'next' && $onboardingStep < BIZCORE_ONBOARDING_STEP_COUNT - 1) {
+                    $onboardingHighestStep = max($onboardingHighestStep, $onboardingStep + 1);
+                    bizcore_store_onboarding_draft($onboardingUser, $onboardingDraft, $onboardingHighestStep);
+                    header('Location: ' . bizcore_app_url('account.php?action=onboarding&step=' . ($onboardingStep + 1)));
+                    exit;
+                } elseif ($direction === 'save' && $onboardingStep === BIZCORE_ONBOARDING_STEP_COUNT - 1) {
+                    if (
+                        trim((string) $onboardingDraft['company_name']) === ''
+                        || !filter_var($onboardingDraft['company_email'], FILTER_VALIDATE_EMAIL)
+                        || trim((string) $onboardingDraft['first_name']) === ''
+                        || trim((string) $onboardingDraft['last_name']) === ''
+                        || !filter_var($onboardingDraft['personal_email'], FILTER_VALIDATE_EMAIL)
+                        || trim((string) $onboardingDraft['mobile_phone']) === ''
+                    ) {
+                        $errors[] = 'Complete the required company and personal details before saving.';
+                    }
+                    if ($onboardingHighestStep < BIZCORE_ONBOARDING_STEP_COUNT - 1) {
+                        $errors[] = 'Complete each step in order before saving.';
+                    }
+
+                    $upload = $_FILES['profile_image'] ?? null;
+                    $uploadExtension = null;
+                    if (is_array($upload) && (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                        $uploadError = (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE);
+                        if ($uploadError !== UPLOAD_ERR_OK) {
+                            $errors[] = $uploadError === UPLOAD_ERR_INI_SIZE || $uploadError === UPLOAD_ERR_FORM_SIZE
+                                ? 'The profile image must be 5 MB or smaller.'
+                                : 'The profile image could not be uploaded. Please try again.';
+                        } elseif ((int) ($upload['size'] ?? 0) < 1 || (int) $upload['size'] > 5 * 1024 * 1024) {
+                            $errors[] = 'The profile image must be 5 MB or smaller.';
+                        } elseif (!is_string($upload['tmp_name'] ?? null) || !is_uploaded_file($upload['tmp_name'])) {
+                            $errors[] = 'The profile image upload is invalid. Please select the image again.';
+                        } else {
+                            $fileInfo = new finfo(FILEINFO_MIME_TYPE);
+                            $mimeType = $fileInfo->file($upload['tmp_name']);
+                            $imageSize = getimagesize($upload['tmp_name']);
+                            $allowedImageTypes = [
+                                'image/jpeg' => 'jpg',
+                                'image/png' => 'png',
+                                'image/webp' => 'webp',
+                            ];
+                            if (
+                                !is_string($mimeType)
+                                || !isset($allowedImageTypes[$mimeType])
+                                || $imageSize === false
+                                || $imageSize[0] < 1
+                                || $imageSize[1] < 1
+                                || $imageSize[0] > 6000
+                                || $imageSize[1] > 6000
+                            ) {
+                                $errors[] = 'Choose a valid JPEG, PNG, or WebP image no larger than 6,000 by 6,000 pixels.';
+                            } else {
+                                $uploadExtension = $allowedImageTypes[$mimeType];
+                            }
+                        }
+                    }
+
+                    if (!$errors) {
+                        $profile = bizcore_onboarding_profile((int) $onboardingUser['id']);
+                        $oldImageFilename = (string) ($profile['profile_image_filename'] ?? '');
+                        $newImageFilename = $uploadExtension
+                            ? bin2hex(random_bytes(16)) . '.' . $uploadExtension
+                            : ($oldImageFilename !== '' ? $oldImageFilename : null);
+                        $newImagePath = null;
+                        $imageDirectory = dirname(__DIR__) . '/private/profile-images';
+
+                        if ($uploadExtension) {
+                            if (!is_dir($imageDirectory) && !mkdir($imageDirectory, 0700, true) && !is_dir($imageDirectory)) {
+                                throw new RuntimeException('Could not create private profile image storage.');
+                            }
+                            $newImagePath = $imageDirectory . '/' . $newImageFilename;
+                            if (!move_uploaded_file((string) $upload['tmp_name'], $newImagePath)) {
+                                throw new RuntimeException('Could not store the uploaded profile image.');
+                            }
+                            if (!chmod($newImagePath, 0600)) {
+                                if (!unlink($newImagePath)) {
+                                    error_log('Could not remove an unsecured profile image upload.');
+                                }
+                                throw new RuntimeException('Could not secure the uploaded profile image.');
+                            }
+                        }
+
+                        try {
+                            bizcore_save_onboarding_profile($onboardingUser, $onboardingDraft, $newImageFilename);
+                        } catch (Throwable $exception) {
+                            if ($newImagePath !== null && is_file($newImagePath) && !unlink($newImagePath)) {
+                                error_log('Could not remove an uncommitted profile image after onboarding failed.');
+                            }
+                            throw $exception;
+                        }
+
+                        if (
+                            $newImagePath !== null
+                            && preg_match('/^[a-f0-9]{32}\.(?:jpg|png|webp)$/', $oldImageFilename)
+                            && $oldImageFilename !== $newImageFilename
+                        ) {
+                            $oldImagePath = $imageDirectory . '/' . $oldImageFilename;
+                            if (is_file($oldImagePath) && !unlink($oldImagePath)) {
+                                error_log('Could not remove the replaced private profile image.');
+                            }
+                        }
+
+                        unset($_SESSION['onboarding_draft']);
+                        header('Location: ' . bizcore_app_url('?view=dashboard'));
+                        exit;
+                    }
+
+                    bizcore_store_onboarding_draft($onboardingUser, $onboardingDraft, $onboardingHighestStep);
+                } else {
+                    $errors[] = 'Choose Back, Next, or Save to continue onboarding.';
+                    bizcore_store_onboarding_draft($onboardingUser, $onboardingDraft, $onboardingHighestStep);
+                }
+            }
         }
     }
 }
@@ -202,8 +501,8 @@ if ($action === 'logout') {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $action === 'register' ? 'Create account' : ($action === 'privacy' ? 'Privacy Policy' : ($action === 'terms' ? 'Terms of Service' : 'Sign in')) ?> — BIZCORE</title>
-    <link rel="stylesheet" href="assets/css/app.css?v=20261227-auth">
+    <title><?= $action === 'onboarding' ? 'Set up your account' : ($action === 'register' ? 'Create account' : ($action === 'privacy' ? 'Privacy Policy' : ($action === 'terms' ? 'Terms of Service' : 'Sign in'))) ?> — BIZCORE</title>
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227-onboarding">
 </head>
 <body class="auth-page">
     <main class="auth-layout">
@@ -225,7 +524,11 @@ if ($action === 'logout') {
 
         <section class="auth-form-panel">
             <div class="auth-card">
-                <?php if ($action === 'register'): ?>
+                <?php if ($action === 'onboarding'): ?>
+                    <p class="auth-eyebrow">ACCOUNT SETUP · STEP <?= $onboardingStep + 1 ?> OF <?= BIZCORE_ONBOARDING_STEP_COUNT ?><?php if ($onboardingSteps[$onboardingStep]['optional']): ?> <span class="onboarding-optional-badge">OPTIONAL</span><?php endif; ?></p>
+                    <h2><?= htmlspecialchars($onboardingSteps[$onboardingStep]['title'], ENT_QUOTES, 'UTF-8') ?></h2>
+                    <p class="auth-subtitle"><?= htmlspecialchars($onboardingSteps[$onboardingStep]['description'], ENT_QUOTES, 'UTF-8') ?></p>
+                <?php elseif ($action === 'register'): ?>
                     <a class="auth-back" href="?action=login">← Back to sign in</a>
                     <p class="auth-eyebrow">CREATE YOUR ACCOUNT</p>
                     <h2>Join BIZCORE</h2>
@@ -279,7 +582,66 @@ if ($action === 'logout') {
                     <div class="auth-alert auth-alert-success" role="status"><?= htmlspecialchars($message, ENT_QUOTES, 'UTF-8') ?></div>
                 <?php endif; ?>
 
-                <?php if ($action === 'register'): ?>
+                <?php if ($action === 'onboarding'): ?>
+                    <div class="onboarding-progress" role="progressbar" aria-label="Onboarding progress" aria-valuemin="1" aria-valuemax="<?= BIZCORE_ONBOARDING_STEP_COUNT ?>" aria-valuenow="<?= $onboardingStep + 1 ?>">
+                        <span style="width: <?= (($onboardingStep + 1) / BIZCORE_ONBOARDING_STEP_COUNT) * 100 ?>%"></span>
+                    </div>
+                    <?php if ($onboardingStep === 0): ?>
+                        <div class="onboarding-id-card">
+                            <span>Your BIZCORE ID</span>
+                            <strong><?= htmlspecialchars((string) $onboardingUser['username'], ENT_QUOTES, 'UTF-8') ?></strong>
+                            <small>You can also use this ID to sign in.</small>
+                        </div>
+                    <?php endif; ?>
+                    <form method="post" action="?action=onboarding&amp;step=<?= $onboardingStep ?>" class="auth-form onboarding-form" enctype="multipart/form-data">
+                        <input type="hidden" name="action" value="onboarding">
+                        <input type="hidden" name="step" value="<?= $onboardingStep ?>">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bizcore_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+                        <?php if ($onboardingStep === 0): ?>
+                            <label>Company name <span class="onboarding-hint">This becomes your account name.</span><input name="company_name" value="<?= htmlspecialchars((string) $onboardingDraft['company_name'], ENT_QUOTES, 'UTF-8') ?>" maxlength="255" autocomplete="organization" required></label>
+                        <?php elseif ($onboardingStep === 1): ?>
+                            <label>Company address <textarea name="company_address" rows="4" maxlength="2000" autocomplete="street-address"><?= htmlspecialchars((string) $onboardingDraft['company_address'], ENT_QUOTES, 'UTF-8') ?></textarea></label>
+                            <p class="onboarding-optional-note">Optional — leave blank and choose Next to skip.</p>
+                        <?php elseif ($onboardingStep === 2): ?>
+                            <label>Company main phone<input type="tel" name="company_phone" value="<?= htmlspecialchars((string) $onboardingDraft['company_phone'], ENT_QUOTES, 'UTF-8') ?>" maxlength="50" autocomplete="tel"></label>
+                            <p class="onboarding-optional-note">Optional — leave blank and choose Next to skip.</p>
+                        <?php elseif ($onboardingStep === 3): ?>
+                            <label>Company email<input type="email" id="company-email" name="company_email" value="<?= htmlspecialchars((string) $onboardingDraft['company_email'], ENT_QUOTES, 'UTF-8') ?>" maxlength="255" autocomplete="email" data-login-email="<?= htmlspecialchars((string) $onboardingUser['email'], ENT_QUOTES, 'UTF-8') ?>" required></label>
+                            <label class="onboarding-check"><input type="checkbox" name="company_email_same_as_login" value="1" data-login-email-toggle="company-email" <?= strcasecmp((string) $onboardingDraft['company_email'], (string) $onboardingUser['email']) === 0 ? 'checked' : '' ?>><span>Use my login email (<?= htmlspecialchars((string) $onboardingUser['email'], ENT_QUOTES, 'UTF-8') ?>)</span></label>
+                            <p class="onboarding-optional-note">Uncheck to enter a different company email.</p>
+                        <?php elseif ($onboardingStep === 4): ?>
+                            <label>Company website<input type="text" name="company_website" value="<?= htmlspecialchars((string) $onboardingDraft['company_website'], ENT_QUOTES, 'UTF-8') ?>" maxlength="255" inputmode="url" placeholder="https://example.com" autocomplete="url"></label>
+                            <p class="onboarding-optional-note">Optional — leave blank and choose Next to skip.</p>
+                        <?php elseif ($onboardingStep === 5): ?>
+                            <label>Social media links <span class="onboarding-hint">Add one profile link per line.</span><textarea name="social_media" rows="4" maxlength="3000" placeholder="https://instagram.com/yourcompany"><?= htmlspecialchars((string) $onboardingDraft['social_media'], ENT_QUOTES, 'UTF-8') ?></textarea></label>
+                            <p class="onboarding-optional-note">Optional — leave blank and choose Next to skip.</p>
+                        <?php elseif ($onboardingStep === 6): ?>
+                            <div class="auth-name-grid">
+                                <label>First name<input name="first_name" value="<?= htmlspecialchars((string) $onboardingDraft['first_name'], ENT_QUOTES, 'UTF-8') ?>" maxlength="100" autocomplete="given-name" required></label>
+                                <label>Last name<input name="last_name" value="<?= htmlspecialchars((string) $onboardingDraft['last_name'], ENT_QUOTES, 'UTF-8') ?>" maxlength="100" autocomplete="family-name" required></label>
+                            </div>
+                        <?php elseif ($onboardingStep === 7): ?>
+                            <label>Personal email<input type="email" id="personal-email" name="personal_email" value="<?= htmlspecialchars((string) $onboardingDraft['personal_email'], ENT_QUOTES, 'UTF-8') ?>" maxlength="255" autocomplete="email" data-login-email="<?= htmlspecialchars((string) $onboardingUser['email'], ENT_QUOTES, 'UTF-8') ?>" required></label>
+                            <label class="onboarding-check"><input type="checkbox" name="personal_email_same_as_login" value="1" data-login-email-toggle="personal-email" <?= strcasecmp((string) $onboardingDraft['personal_email'], (string) $onboardingUser['email']) === 0 ? 'checked' : '' ?>><span>Use my login email (<?= htmlspecialchars((string) $onboardingUser['email'], ENT_QUOTES, 'UTF-8') ?>)</span></label>
+                            <p class="onboarding-optional-note">Uncheck to enter a different personal email.</p>
+                        <?php elseif ($onboardingStep === 8): ?>
+                            <label>Mobile phone<input type="tel" name="mobile_phone" value="<?= htmlspecialchars((string) $onboardingDraft['mobile_phone'], ENT_QUOTES, 'UTF-8') ?>" maxlength="50" autocomplete="tel" required></label>
+                        <?php else: ?>
+                            <label class="onboarding-upload">Profile image<input type="file" name="profile_image" accept="image/jpeg,image/png,image/webp"></label>
+                            <p class="onboarding-optional-note">Optional — JPEG, PNG, or WebP. Maximum 5 MB and 6,000 by 6,000 pixels.</p>
+                        <?php endif; ?>
+                        <div class="onboarding-navigation">
+                            <?php if ($onboardingStep > 0): ?>
+                                <button class="onboarding-back" type="submit" name="direction" value="back">← Back</button>
+                            <?php else: ?>
+                                <button class="onboarding-back" type="button" disabled>Back</button>
+                            <?php endif; ?>
+                            <button class="auth-submit onboarding-continue" type="submit" name="direction" value="<?= $onboardingStep === BIZCORE_ONBOARDING_STEP_COUNT - 1 ? 'save' : 'next' ?>">
+                                <?= $onboardingStep === BIZCORE_ONBOARDING_STEP_COUNT - 1 ? 'Save' : 'Next' ?><?= $onboardingStep < BIZCORE_ONBOARDING_STEP_COUNT - 1 ? ' <span aria-hidden="true">→</span>' : '' ?>
+                            </button>
+                        </div>
+                    </form>
+                <?php elseif ($action === 'register'): ?>
                     <form method="post" class="auth-form" autocomplete="on">
                         <input type="hidden" name="action" value="register">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bizcore_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -336,5 +698,18 @@ if ($action === 'logout') {
             </div>
         </section>
     </main>
+    <?php if ($action === 'onboarding'): ?>
+        <script>
+            document.querySelectorAll('[data-login-email-toggle]').forEach((toggle) => {
+                const emailInput = document.getElementById(toggle.dataset.loginEmailToggle);
+                const syncLoginEmail = () => {
+                    emailInput.readOnly = toggle.checked;
+                    if (toggle.checked) emailInput.value = emailInput.dataset.loginEmail;
+                };
+                toggle.addEventListener('change', syncLoginEmail);
+                syncLoginEmail();
+            });
+        </script>
+    <?php endif; ?>
 </body>
 </html>

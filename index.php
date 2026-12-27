@@ -1,9 +1,23 @@
 <?php
 require_once __DIR__ . '/lib/auth.php';
+require_once __DIR__ . '/lib/onboarding.php';
 bizcore_start_session();
 
 $currentUser = bizcore_current_user();
 $showDashboard = $currentUser && (($_GET['view'] ?? '') === 'dashboard');
+$onboardingProfile = $showDashboard && (int) ($currentUser['id'] ?? 0) > 0
+    ? bizcore_onboarding_profile((int) $currentUser['id'])
+    : null;
+$profileImageAvailable = !empty($onboardingProfile['profile_image_filename']);
+$profileAvatarContent = $profileImageAvailable
+    ? '<img src="account.php?action=profile-image" alt="" loading="lazy">'
+    : ($currentUser
+        ? htmlspecialchars(strtoupper(substr($currentUser['first_name'], 0, 1) . substr($currentUser['last_name'], 0, 1)), ENT_QUOTES, 'UTF-8')
+        : 'BC');
+if ($showDashboard && (int) ($currentUser['id'] ?? 0) > 0 && !bizcore_onboarding_is_complete($currentUser)) {
+    header('Location: account.php?action=onboarding');
+    exit;
+}
 
 if (($_GET['action'] ?? '') === 'verify-email') {
     header('Location: account.php?' . $_SERVER['QUERY_STRING']);
@@ -29,7 +43,7 @@ $eventThree = strtotime('+5 days');
     <meta name="theme-color" content="#080d18">
     <meta name="description" content="Manage your business, collaborate with your team, and get more done with BIZCORE.">
     <title>BIZCORE — Your Business, Powered by AI</title>
-    <link rel="stylesheet" href="assets/css/app.css?v=20261227">
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227-onboarding">
 </head>
 <body class="landing-page">
     <div class="landing-glow landing-glow-one" aria-hidden="true"></div>
@@ -164,7 +178,7 @@ $eventThree = strtotime('+5 days');
     <meta name="theme-color" content="#f4f6fa">
     <meta name="description" content="A preview of the BIZCORE business workspace dashboard.">
     <title>Dashboard — BIZCORE</title>
-    <link rel="stylesheet" href="assets/css/app.css?v=20261227">
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227-onboarding">
     <script src="assets/js/app.js?v=20261227" defer></script>
 </head>
 <body>
@@ -225,7 +239,7 @@ $eventThree = strtotime('+5 days');
                 <button class="nav-item" type="button" data-action="help"><svg class="icon"><use href="#i-circle-help"/></svg><span>Help center</span></button>
                 <button class="nav-item" type="button" data-action="support"><svg class="icon"><use href="#i-message"/></svg><span>Contact support</span></button>
                 <div class="sidebar-profile">
-                    <span class="profile-avatar"><?= $currentUser ? htmlspecialchars(strtoupper(substr($currentUser['first_name'], 0, 1) . substr($currentUser['last_name'], 0, 1)), ENT_QUOTES, 'UTF-8') : 'BC' ?></span>
+                    <span class="profile-avatar"><?= $profileAvatarContent ?></span>
                     <span class="profile-name"><strong><?= $currentUser ? htmlspecialchars(trim($currentUser['first_name'] . ' ' . $currentUser['last_name']), ENT_QUOTES, 'UTF-8') : 'Guest preview' ?></strong><small><?= $currentUser ? htmlspecialchars(ucwords(str_replace('_', ' ', $currentUser['primary_role'])), ENT_QUOTES, 'UTF-8') : 'No account connected' ?></small></span>
                     <button class="icon-button profile-menu" type="button" aria-label="Profile options" data-action="profile"><svg class="icon"><use href="#i-more"/></svg></button>
                 </div>
@@ -288,15 +302,15 @@ $eventThree = strtotime('+5 days');
                             <p>New workspace notifications will show up here.</p>
                         </div>
                     </div>
-                    <button class="top-profile" type="button" data-action="profile" aria-label="Jordan Davis profile">
-                        <span class="profile-avatar"><?= $currentUser ? htmlspecialchars(strtoupper(substr($currentUser['first_name'], 0, 1) . substr($currentUser['last_name'], 0, 1)), ENT_QUOTES, 'UTF-8') : 'BC' ?></span><svg class="icon"><use href="#i-chevron-down"/></svg>
+                    <button class="top-profile" type="button" data-action="profile" aria-label="<?= $currentUser ? htmlspecialchars(trim($currentUser['first_name'] . ' ' . $currentUser['last_name']) . ' profile', ENT_QUOTES, 'UTF-8') : 'Guest preview profile' ?>">
+                        <span class="profile-avatar"><?= $profileAvatarContent ?></span><svg class="icon"><use href="#i-chevron-down"/></svg>
                     </button>
                 </div>
             </header>
 
             <div class="page-content">
                 <?php if ($currentUser): ?>
-                    <div class="preview-notice"><span class="notice-dot"></span><strong><?= htmlspecialchars($currentUser['username'], ENT_QUOTES, 'UTF-8') ?></strong><span>Individual account connected. Workspace data is isolated by account.</span></div>
+                    <div class="preview-notice"><span class="notice-dot"></span><strong><?= htmlspecialchars($currentUser['username'], ENT_QUOTES, 'UTF-8') ?></strong><span>Account: <?= htmlspecialchars((string) ($onboardingProfile['company_name'] ?? 'BIZCORE'), ENT_QUOTES, 'UTF-8') ?>. Workspace data is isolated by account.</span></div>
                 <?php else: ?>
                     <div class="preview-notice"><span class="notice-dot"></span><strong>Preview mode</strong><span>You’re exploring sample workspace data.</span><a class="notice-auth" href="account.php?action=register">Create account</a><a class="notice-auth" href="account.php?action=login">Sign in</a></div>
                 <?php endif; ?>
