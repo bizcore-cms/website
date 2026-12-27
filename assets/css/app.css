@@ -646,8 +646,8 @@ body.assistant-open .main-content { margin-left: 336px; }
 .landing-button span { font-size: 17px; font-weight: 400; line-height: 1; }
 .landing-button-small { min-height: 42px; padding: 0 17px; border-radius: 8px; font-size: 12px; }
 .landing-hero { display: grid; align-items: center; grid-template-columns: minmax(0, 1.18fr) minmax(0, .82fr); gap: 38px; width: min(1160px, calc(100% - 64px)); padding: 64px 0 0; margin: 0 auto; text-align: left; }
-.landing-hero-copy { position: relative; z-index: 1; grid-column: 2; grid-row: 1; }
-.workspace-showcase { grid-column: 1; grid-row: 1; }
+.landing-hero-copy { position: relative; z-index: 1; grid-column: 1; grid-row: 1; }
+.workspace-showcase { grid-column: 2; grid-row: 1; }
 .landing-eyebrow { display: inline-flex; align-items: center; gap: 9px; color: #87b9ff; font-size: 10px; font-weight: 700; letter-spacing: 1.55px; }
 .landing-hero .landing-eyebrow { padding: 8px 13px; border: 1px solid #ffffff12; border-radius: 20px; background: #ffffff06; color: #aab6c9; font-size: 9px; letter-spacing: 1.35px; }
 .landing-hero .landing-eyebrow > span, .caption-pulse { width: 6px; height: 6px; border-radius: 50%; background: #53a1ff; box-shadow: 0 0 11px #4294ff; }
