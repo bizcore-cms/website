@@ -644,8 +644,9 @@ body.assistant-open .main-content { margin-left: 336px; }
 .landing-button:hover { transform: translateY(-2px); background: linear-gradient(135deg, #5aa0ff, #3180f5); box-shadow: 0 0 34px #287bf569, inset 0 1px 0 #ffffff38; }
 .landing-button span { font-size: 17px; font-weight: 400; line-height: 1; }
 .landing-button-small { min-height: 42px; padding: 0 17px; border-radius: 8px; font-size: 12px; }
-.landing-hero { display: grid; align-items: center; grid-template-columns: minmax(0, .82fr) minmax(0, 1.18fr); gap: 38px; width: min(1160px, calc(100% - 64px)); padding: 64px 0 0; margin: 0 auto; text-align: left; }
-.landing-hero-copy { position: relative; z-index: 1; }
+.landing-hero { display: grid; align-items: center; grid-template-columns: minmax(0, 1.18fr) minmax(0, .82fr); gap: 38px; width: min(1160px, calc(100% - 64px)); padding: 64px 0 0; margin: 0 auto; text-align: left; }
+.landing-hero-copy { position: relative; z-index: 1; grid-column: 2; grid-row: 1; }
+.workspace-showcase { grid-column: 1; grid-row: 1; }
 .landing-eyebrow { display: inline-flex; align-items: center; gap: 9px; color: #87b9ff; font-size: 10px; font-weight: 700; letter-spacing: 1.55px; }
 .landing-hero .landing-eyebrow { padding: 8px 13px; border: 1px solid #ffffff12; border-radius: 20px; background: #ffffff06; color: #aab6c9; font-size: 9px; letter-spacing: 1.35px; }
 .landing-hero .landing-eyebrow > span, .caption-pulse { width: 6px; height: 6px; border-radius: 50%; background: #53a1ff; box-shadow: 0 0 11px #4294ff; }
@@ -751,10 +752,10 @@ body.assistant-open .main-content { margin-left: 336px; }
 
 @media (max-width: 900px) {
     .landing-hero { grid-template-columns: 1fr; gap: 0; padding-top: 65px; text-align: center; }
-    .landing-hero-copy { max-width: 650px; margin: 0 auto; }
+    .landing-hero-copy { max-width: 650px; margin: 0 auto; grid-column: 1; grid-row: 1; }
     .landing-hero-copy > p { margin-right: auto; margin-left: auto; }
     .landing-actions { justify-content: center; }
-    .workspace-showcase { width: min(680px, calc(100% - 64px)); margin: 54px auto 0; }
+    .workspace-showcase { width: min(680px, calc(100% - 64px)); margin: 54px auto 0; grid-column: 1; grid-row: 2; }
 }
 
 @media (max-width: 760px) {
