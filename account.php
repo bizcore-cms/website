@@ -15,6 +15,7 @@ if ($page === 'privacy' || $page === 'terms') {
 $errors = [];
 $message = '';
 $devVerificationUrl = '';
+$devResetUrl = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!bizcore_verify_csrf()) {
@@ -104,21 +105,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $user = $statement->fetch();
             if ($user) {
                 $token = bin2hex(random_bytes(32));
-                $database->prepare(
-                    'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
-                     VALUES (?, ?, ?, ?)'
-                )->execute([
-                    $user['id'],
-                    hash('sha256', $token),
-                    gmdate('Y-m-d H:i:s', time() + 3600),
-                    gmdate('Y-m-d H:i:s'),
-                ]);
-                $resetUrl = bizcore_app_url('account.php?action=reset-password&token=' . urlencode($token));
-                $headers = 'From: BIZCORE <' . (getenv('BIZCORE_MAIL_FROM') ?: 'noreply@bizcore.local') . ">\r\nContent-Type: text/plain; charset=UTF-8";
-                @mail($email, 'Reset your BIZCORE password', "Reset your password: {$resetUrl}\n\nThis link expires in one hour.", $headers);
+                $now = gmdate('Y-m-d H:i:s');
+                $database->beginTransaction();
+                try {
+                    $database->prepare(
+                        'UPDATE password_reset_tokens SET used_at = ?
+                         WHERE user_id = ? AND used_at IS NULL'
+                    )->execute([$now, $user['id']]);
+                    $database->prepare(
+                        'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
+                         VALUES (?, ?, ?, ?)'
+                    )->execute([
+                        $user['id'],
+                        hash('sha256', $token),
+                        gmdate('Y-m-d H:i:s', time() + 3600),
+                        $now,
+                    ]);
+                    $database->commit();
+                } catch (Throwable $exception) {
+                    if ($database->inTransaction()) {
+                        $database->rollBack();
+                    }
+                    throw $exception;
+                }
+
+                $sent = bizcore_send_password_reset_email($email, $token);
+                if (getenv('APP_ENV') !== 'production') {
+                    $devResetUrl = bizcore_app_url('account.php?action=reset-password&token=' . urlencode($token));
+                } elseif (!$sent) {
+                    $database->prepare(
+                        'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?'
+                    )->execute([$now, hash('sha256', $token)]);
+                }
             }
             $message = 'If an account exists for that email, password reset instructions have been sent.';
-            $action = 'login';
+            $action = 'forgot-password';
         } elseif ($postAction === 'reset-password') {
             $password = (string) ($_POST['password'] ?? '');
             $confirmation = (string) ($_POST['password_confirmation'] ?? '');
@@ -182,7 +203,7 @@ if ($action === 'logout') {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $action === 'register' ? 'Create account' : ($action === 'privacy' ? 'Privacy Policy' : ($action === 'terms' ? 'Terms of Service' : 'Sign in')) ?> — BIZCORE</title>
-    <link rel="stylesheet" href="assets/css/app.css?v=20261227">
+    <link rel="stylesheet" href="assets/css/app.css?v=20261227-auth">
 </head>
 <body class="auth-page">
     <main class="auth-layout">
@@ -190,9 +211,15 @@ if ($action === 'logout') {
             <a class="brand auth-brand" href="<?= htmlspecialchars(bizcore_app_url(''), ENT_QUOTES, 'UTF-8') ?>">
                 <span class="brand-word">BIZ<span>CORE</span></span>
             </a>
-            <div>
-                <p class="auth-kicker">YOUR WORK, IN ONE PLACE</p>
-                <h1>Build, organize, and grow your business.</h1>
+            <div class="auth-brand-content">
+                <p class="auth-kicker"><span aria-hidden="true"></span> YOUR WORK, IN ONE PLACE</p>
+                <h1>Make work flow.<br><span>Grow with confidence.</span></h1>
+                <p class="auth-brand-description">Bring your team, tools, and ideas together in one workspace built for your business.</p>
+                <ul class="auth-feature-list" aria-label="BIZCORE workspace benefits">
+                    <li><span aria-hidden="true">✓</span> Your work, organized</li>
+                    <li><span aria-hidden="true">✓</span> Your team, connected</li>
+                    <li><span aria-hidden="true">✓</span> Your next step, clearer</li>
+                </ul>
             </div>
         </section>
 
@@ -238,7 +265,7 @@ if ($action === 'logout') {
                 <?php else: ?>
                     <p class="auth-eyebrow">WELCOME BACK</p>
                     <h2>Sign in to BIZCORE</h2>
-                    <p class="auth-subtitle">Use the email address for your account.</p>
+                    <p class="auth-subtitle">Sign in with your email address or username.</p>
                 <?php endif; ?>
 
                 <?php if ($errors): ?>
@@ -283,6 +310,9 @@ if ($action === 'logout') {
                         <label>Email address<input type="email" name="email" autocomplete="email" required></label>
                         <button class="auth-submit" type="submit">Send reset instructions</button>
                     </form>
+                    <?php if ($devResetUrl && getenv('APP_ENV') !== 'production'): ?>
+                        <div class="auth-dev-link"><strong>Development password reset link:</strong><a href="<?= htmlspecialchars($devResetUrl, ENT_QUOTES, 'UTF-8') ?>">Reset password</a></div>
+                    <?php endif; ?>
                 <?php elseif ($action === 'reset-password'): ?>
                     <form method="post" class="auth-form">
                         <input type="hidden" name="action" value="reset-password">

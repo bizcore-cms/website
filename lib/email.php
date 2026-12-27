@@ -39,3 +39,19 @@ function bizcore_send_verification_email(string $email, string $firstName, strin
         );
     }
 }
+
+function bizcore_send_password_reset_email(string $email, string $token): bool
+{
+    $resetUrl = bizcore_app_url('account.php?action=reset-password&token=' . urlencode($token));
+    $subject = 'Reset your BIZCORE password';
+    $body = "Reset your BIZCORE password: {$resetUrl}\n\nThis link expires in one hour.";
+    $from = getenv('BIZCORE_MAIL_FROM') ?: 'noreply@bizcore.local';
+    $headers = "From: BIZCORE <{$from}>\r\nContent-Type: text/plain; charset=UTF-8";
+
+    $sent = mail($email, $subject, $body, $headers);
+    if (!$sent) {
+        error_log('BIZCORE password reset email could not be sent.');
+    }
+
+    return $sent;
+}
