@@ -12,7 +12,7 @@ function bizcore_onboarding_profile(int $userId): ?array
         return null;
     }
 
-    $statement = bizcore_database()->prepare('SELECT * FROM onboarding_profiles WHERE user_id = ?');
+    $statement = bizcore_database()->prepare('SELECT * FROM profiles WHERE user_id = ?');
     $statement->execute([$userId]);
     $profile = $statement->fetch();
     return $profile ?: null;
@@ -103,7 +103,7 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
 
     $now = gmdate('Y-m-d H:i:s');
     $optionalValue = static fn(string $key): ?string => trim((string) ($values[$key] ?? '')) ?: null;
-    $profileExistsStatement = $database->prepare('SELECT user_id FROM onboarding_profiles WHERE user_id = ?');
+    $profileExistsStatement = $database->prepare('SELECT user_id FROM profiles WHERE user_id = ?');
     $profileExistsStatement->execute([$userId]);
     $profileExists = $profileExistsStatement->fetchColumn() !== false;
 
@@ -116,7 +116,7 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
 
         if ($profileExists) {
             $database->prepare(
-                'UPDATE onboarding_profiles
+                'UPDATE profiles
                  SET company_name = ?, company_address = ?, company_phone = ?, company_email = ?,
                      company_website = ?, social_media = ?, personal_email = ?, mobile_phone = ?,
                      profile_image_filename = ?, completed_at = ?, updated_at = ?
@@ -137,7 +137,7 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
             ]);
         } else {
             $database->prepare(
-                'INSERT INTO onboarding_profiles
+                'INSERT INTO profiles
                     (user_id, company_name, company_address, company_phone, company_email,
                      company_website, social_media, personal_email, mobile_phone,
                      profile_image_filename, completed_at, created_at, updated_at)

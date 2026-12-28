@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/lib/auth.php';
 require_once __DIR__ . '/lib/email.php';
 require_once __DIR__ . '/lib/onboarding.php';
+require_once __DIR__ . '/lib/workspace.php';
 
 bizcore_start_session();
 
@@ -15,6 +16,8 @@ if ($page === 'privacy' || $page === 'terms') {
 }
 $errors = [];
 $message = '';
+$invitationPreview = null;
+$emailConfigurationWarning = bizcore_resend_configuration_warning();
 $devVerificationUrl = '';
 $devResetUrl = '';
 $onboardingSteps = [
@@ -33,6 +36,21 @@ $onboardingUser = null;
 $onboardingStep = 0;
 $onboardingHighestStep = 0;
 $onboardingDraft = [];
+
+if ($action === 'accept-invitation') {
+    $invitationUser = bizcore_current_user();
+    if (!$invitationUser || (int) $invitationUser['id'] < 1) {
+        $message = 'Sign in with the email address that received this invitation, then reopen the invitation link.';
+    } else {
+        $invitationPreview = bizcore_workspace_invitation_preview(
+            (int) $invitationUser['id'],
+            (string) ($_GET['token'] ?? '')
+        );
+        if (!$invitationPreview) {
+            $errors[] = 'This invitation is invalid, expired, already used, or belongs to another email address.';
+        }
+    }
+}
 
 if ($action === 'profile-image') {
     $imageUser = bizcore_current_user();
@@ -65,6 +83,16 @@ if ($action === 'profile-image') {
     exit;
 }
 
+if ($action === 'logout' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!bizcore_verify_csrf()) {
+        http_response_code(403);
+        exit('Your session expired. Please sign in and try again.');
+    }
+    bizcore_logout();
+    header('Location: ' . bizcore_app_url('account.php?action=login'));
+    exit;
+}
+
 if ($action === 'onboarding') {
     $onboardingUser = bizcore_current_user();
     if (!$onboardingUser || (int) $onboardingUser['id'] < 1) {
@@ -86,10 +114,42 @@ if ($action === 'onboarding') {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!bizcore_verify_csrf()) {
+        if (($_POST['action'] ?? '') === 'appearance') {
+            http_response_code(403);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['error' => 'Your session expired. Please reload and try again.']);
+            exit;
+        }
         $errors[] = 'Your session expired. Please try again.';
     } else {
         $postAction = (string) ($_POST['action'] ?? '');
-        if ($postAction === 'register') {
+        if ($postAction === 'appearance') {
+            header('Content-Type: application/json; charset=utf-8');
+            $appearanceUser = bizcore_current_user();
+            $appearance = (string) ($_POST['appearance'] ?? '');
+            if (!$appearanceUser || (int) $appearanceUser['id'] < 1) {
+                http_response_code(401);
+                echo json_encode(['error' => 'Sign in to save your appearance preference.']);
+                exit;
+            }
+            if (!in_array($appearance, ['light', 'dark', 'system'], true)) {
+                http_response_code(422);
+                echo json_encode(['error' => 'Choose Light, Dark, or System appearance.']);
+                exit;
+            }
+            $preferenceDatabase = bizcore_database();
+            $preferenceNow = gmdate('Y-m-d H:i:s');
+            $preferenceStatement = $preferenceDatabase->prepare(
+                $preferenceDatabase->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+                    ? 'INSERT INTO user_preferences (user_id, appearance, updated_at) VALUES (?, ?, ?)
+                       ON DUPLICATE KEY UPDATE appearance = VALUES(appearance), updated_at = VALUES(updated_at)'
+                    : 'INSERT INTO user_preferences (user_id, appearance, updated_at) VALUES (?, ?, ?)
+                       ON CONFLICT(user_id) DO UPDATE SET appearance = excluded.appearance, updated_at = excluded.updated_at'
+            );
+            $preferenceStatement->execute([(int) $appearanceUser['id'], $appearance, $preferenceNow]);
+            echo json_encode(['saved' => true]);
+            exit;
+        } elseif ($postAction === 'register') {
             $firstName = trim((string) ($_POST['first_name'] ?? ''));
             $lastName = trim((string) ($_POST['last_name'] ?? ''));
             $email = trim((string) ($_POST['email'] ?? ''));
@@ -125,11 +185,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$errors) {
                 try {
                     $registration = bizcore_register_user($firstName, $lastName, $email, $password);
-                    bizcore_send_verification_email(strtolower(trim($email)), $firstName, $registration['token']);
-                    $message = 'Account created. Your username is ' . $registration['username'] . '. Check your email to verify your address.';
-                    $devVerificationUrl = bizcore_app_url('?action=verify-email&token=' . urlencode($registration['token']));
+                    $sent = bizcore_send_verification_email(
+                        strtolower(trim($email)),
+                        $firstName,
+                        $registration['token']
+                    );
+                    $devVerificationUrl = getenv('APP_ENV') !== 'production'
+                        ? bizcore_app_url('account.php?action=verify-email&token=' . urlencode($registration['token']))
+                        : '';
+                    $message = $sent
+                        ? 'Account created. Check your email for a verification link.'
+                        : 'Account created, but the verification email could not be sent. Please try resending it.';
                     $action = 'verify';
                 } catch (Throwable $exception) {
+                    error_log('BIZCORE registration failed: ' . $exception->getMessage());
                     $errors[] = 'We could not create the account. Please try again.';
                 }
             }
@@ -139,6 +208,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     (string) ($_POST['identifier'] ?? $_POST['email'] ?? ''),
                     (string) ($_POST['password'] ?? '')
                 );
+                if ((int) $authenticatedUser['id'] === 0 && $authenticatedUser['primary_role'] === 'admin') {
+                    header('Location: ' . bizcore_app_url('admin.php'));
+                    exit;
+                }
                 $destination = (int) $authenticatedUser['id'] > 0
                     && !bizcore_onboarding_is_complete($authenticatedUser)
                     ? 'account.php?action=onboarding'
@@ -150,25 +223,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         } elseif ($postAction === 'resend-verification') {
             $email = strtolower(trim((string) ($_POST['email'] ?? '')));
-            $database = bizcore_database();
-            $statement = $database->prepare('SELECT * FROM users WHERE email = ?');
-            $statement->execute([$email]);
-            $user = $statement->fetch();
-            if ($user && empty($user['email_verified_at'])) {
-                $token = bin2hex(random_bytes(32));
-                $database->prepare(
-                    'INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, created_at)
-                     VALUES (?, ?, ?, ?)'
-                )->execute([
-                    $user['id'],
-                    hash('sha256', $token),
-                    gmdate('Y-m-d H:i:s', time() + 86400),
-                    gmdate('Y-m-d H:i:s'),
-                ]);
-                bizcore_send_verification_email($email, $user['first_name'], $token);
-                $message = 'If that account needs verification, a new email has been sent.';
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $errors[] = 'Enter a valid email address.';
             } else {
-                $message = 'If that account needs verification, a new email has been sent.';
+                $database = bizcore_database();
+                $statement = $database->prepare('SELECT * FROM users WHERE email = ?');
+                $statement->execute([$email]);
+                $user = $statement->fetch();
+                if ($user && empty($user['email_verified_at'])) {
+                    $token = bin2hex(random_bytes(32));
+                    $now = gmdate('Y-m-d H:i:s');
+                    $database->beginTransaction();
+                    try {
+                        $database->prepare(
+                            'UPDATE email_verification_tokens SET used_at = ?
+                             WHERE user_id = ? AND used_at IS NULL'
+                        )->execute([$now, $user['id']]);
+                        $database->prepare(
+                            'INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, created_at)
+                             VALUES (?, ?, ?, ?)'
+                        )->execute([
+                            $user['id'],
+                            hash('sha256', $token),
+                            gmdate('Y-m-d H:i:s', time() + 86400),
+                            $now,
+                        ]);
+                        $database->commit();
+                    } catch (Throwable $exception) {
+                        if ($database->inTransaction()) {
+                            $database->rollBack();
+                        }
+                        throw $exception;
+                    }
+
+                    $sent = bizcore_send_verification_email($email, $user['first_name'], $token);
+                    $devVerificationUrl = getenv('APP_ENV') !== 'production'
+                        ? bizcore_app_url('account.php?action=verify-email&token=' . urlencode($token))
+                        : '';
+                    $message = $sent
+                        ? 'If that account needs verification, a new email has been sent.'
+                        : 'If that account needs verification, try again later or contact support.';
+                } else {
+                    $message = 'If that account needs verification, a new email has been sent.';
+                }
             }
             $action = 'verify';
         } elseif ($postAction === 'forgot-password') {
@@ -482,7 +579,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 if ($action === 'verify-email' && isset($_GET['token'])) {
     if (bizcore_verify_email((string) $_GET['token'])) {
-        $message = 'Email verified successfully. You can now sign in.';
+        $message = 'Email verified successfully. Sign in to continue account setup.';
         $action = 'login';
     } else {
         $errors[] = 'This verification link is invalid or has expired.';
@@ -490,11 +587,6 @@ if ($action === 'verify-email' && isset($_GET['token'])) {
     }
 }
 
-if ($action === 'logout') {
-    bizcore_logout();
-    header('Location: ' . bizcore_app_url('?page=login'));
-    exit;
-}
 ?>
 <!doctype html>
 <html lang="en">
@@ -502,7 +594,7 @@ if ($action === 'logout') {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $action === 'onboarding' ? 'Set up your account' : ($action === 'register' ? 'Create account' : ($action === 'privacy' ? 'Privacy Policy' : ($action === 'terms' ? 'Terms of Service' : 'Sign in'))) ?> — BIZCORE</title>
-    <link rel="stylesheet" href="assets/css/app.css?v=20261227-onboarding">
+    <link rel="stylesheet" href="assets/css/app.css?v=20261228-foundation">
 </head>
 <body class="auth-page">
     <main class="auth-layout">
@@ -533,6 +625,21 @@ if ($action === 'logout') {
                     <p class="auth-eyebrow">CREATE YOUR ACCOUNT</p>
                     <h2>Join BIZCORE</h2>
                     <p class="auth-subtitle">Start with a 30-day Free Trial.</p>
+                <?php elseif ($action === 'accept-invitation'): ?>
+                    <a class="auth-back" href="?action=login">← Back to sign in</a>
+                    <p class="auth-eyebrow">WORKSPACE INVITATION</p>
+                    <h2>Join a workspace</h2>
+                    <p class="auth-subtitle">Accept the invitation to participate as a Team Member.</p>
+                <?php elseif ($action === 'verify'): ?>
+                    <a class="auth-back" href="?action=login">← Back to sign in</a>
+                    <p class="auth-eyebrow">VERIFY YOUR EMAIL</p>
+                    <h2>Check your inbox</h2>
+                    <p class="auth-subtitle">Verify your email address to continue with account setup.</p>
+                <?php elseif ($action === 'logout'): ?>
+                    <a class="auth-back" href="?action=login">← Back to BIZCORE</a>
+                    <p class="auth-eyebrow">ACCOUNT</p>
+                    <h2>Sign out?</h2>
+                    <p class="auth-subtitle">You can sign in again at any time.</p>
                 <?php elseif ($action === 'privacy'): ?>
                     <a class="auth-back" href="./">← Back to BIZCORE</a>
                     <p class="auth-eyebrow">LEGAL</p>
@@ -553,10 +660,6 @@ if ($action === 'logout') {
                         <p>Subscriptions, trials, and paid features may be subject to additional billing terms presented when you purchase or upgrade a plan.</p>
                         <p>We may suspend access that violates these terms or places the security or integrity of the platform at risk.</p>
                     </div>
-                <?php elseif ($action === 'verify'): ?>
-                    <p class="auth-eyebrow">VERIFY YOUR EMAIL</p>
-                    <h2>Check your inbox</h2>
-                    <p class="auth-subtitle">We sent you a verification link.</p>
                 <?php elseif ($action === 'forgot-password'): ?>
                     <p class="auth-eyebrow">ACCOUNT RECOVERY</p>
                     <h2>Reset your password</h2>
@@ -581,18 +684,26 @@ if ($action === 'logout') {
                 <?php if ($message): ?>
                     <div class="auth-alert auth-alert-success" role="status"><?= htmlspecialchars($message, ENT_QUOTES, 'UTF-8') ?></div>
                 <?php endif; ?>
+                <?php if ($emailConfigurationWarning && in_array($action, ['register', 'verify', 'forgot-password', 'accept-invitation'], true)): ?>
+                    <div class="auth-alert auth-alert-warning" role="status"><?= htmlspecialchars($emailConfigurationWarning, ENT_QUOTES, 'UTF-8') ?></div>
+                <?php endif; ?>
 
-                <?php if ($action === 'onboarding'): ?>
+                <?php if ($action === 'accept-invitation'): ?>
+                    <?php if ($invitationPreview): ?>
+                        <div class="invitation-preview"><strong><?= htmlspecialchars($invitationPreview['workspace_name'], ENT_QUOTES, 'UTF-8') ?></strong><p>Invited by <?= htmlspecialchars((string) ($invitationPreview['inviter_name'] ?: 'a workspace Host'), ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($invitationPreview['email'], ENT_QUOTES, 'UTF-8') ?></p></div>
+                        <form method="post" action="api.php" class="auth-form">
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bizcore_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="action" value="team-invite-accept">
+                            <input type="hidden" name="token" value="<?= htmlspecialchars((string) ($_GET['token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                            <button class="auth-submit" type="submit">Accept invitation</button>
+                        </form>
+                    <?php elseif (!bizcore_current_user()): ?>
+                        <p class="auth-switch"><a href="?action=login">Sign in</a> or <a href="?action=register">create an account</a>, then reopen this invitation.</p>
+                    <?php endif; ?>
+                <?php elseif ($action === 'onboarding'): ?>
                     <div class="onboarding-progress" role="progressbar" aria-label="Onboarding progress" aria-valuemin="1" aria-valuemax="<?= BIZCORE_ONBOARDING_STEP_COUNT ?>" aria-valuenow="<?= $onboardingStep + 1 ?>">
                         <span style="width: <?= (($onboardingStep + 1) / BIZCORE_ONBOARDING_STEP_COUNT) * 100 ?>%"></span>
                     </div>
-                    <?php if ($onboardingStep === 0): ?>
-                        <div class="onboarding-id-card">
-                            <span>Your BIZCORE ID</span>
-                            <strong><?= htmlspecialchars((string) $onboardingUser['username'], ENT_QUOTES, 'UTF-8') ?></strong>
-                            <small>You can also use this ID to sign in.</small>
-                        </div>
-                    <?php endif; ?>
                     <form method="post" action="?action=onboarding&amp;step=<?= $onboardingStep ?>" class="auth-form onboarding-form" enctype="multipart/form-data">
                         <input type="hidden" name="action" value="onboarding">
                         <input type="hidden" name="step" value="<?= $onboardingStep ?>">
@@ -641,6 +752,11 @@ if ($action === 'logout') {
                             </button>
                         </div>
                     </form>
+                <?php elseif ($action === 'logout'): ?>
+                    <form method="post" action="?action=logout" class="auth-form">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bizcore_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+                        <button class="auth-submit" type="submit">Sign out</button>
+                    </form>
                 <?php elseif ($action === 'register'): ?>
                     <form method="post" class="auth-form" autocomplete="on">
                         <input type="hidden" name="action" value="register">
@@ -662,7 +778,7 @@ if ($action === 'logout') {
                         <label>Email address<input type="email" name="email" value="<?= htmlspecialchars((string) ($_POST['email'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" autocomplete="email" required></label>
                         <button class="auth-submit" type="submit">Resend verification email</button>
                     </form>
-                    <?php if ($devVerificationUrl && (getenv('APP_ENV') !== 'production')): ?>
+                    <?php if ($devVerificationUrl && getenv('APP_ENV') !== 'production'): ?>
                         <div class="auth-dev-link"><strong>Development verification link:</strong><a href="<?= htmlspecialchars($devVerificationUrl, ENT_QUOTES, 'UTF-8') ?>">Verify this account</a></div>
                     <?php endif; ?>
                 <?php elseif ($action === 'forgot-password'): ?>
@@ -693,6 +809,7 @@ if ($action === 'logout') {
                         <button class="auth-submit" type="submit">Sign in</button>
                     </form>
                     <p class="auth-switch"><a href="?action=forgot-password">Forgot your password?</a></p>
+                    <p class="auth-switch">Need an email verification link? <a href="?action=verify">Resend it</a></p>
                     <p class="auth-switch">New to BIZCORE? <a href="?action=register">Create an account</a></p>
                 <?php endif; ?>
             </div>

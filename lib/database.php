@@ -38,7 +38,12 @@ function bizcore_database(): PDO
         ]);
     }
 
+    if ($database->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        $database->exec('PRAGMA foreign_keys = ON');
+    }
     bizcore_initialize_database($database);
+    require_once __DIR__ . '/migrations.php';
+    bizcore_run_migrations($database);
     return $database;
 }
 

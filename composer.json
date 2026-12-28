@@ -1,0 +1,11 @@
+{
+    "name": "bizcore/website",
+    "license": "proprietary",
+    "require": {
+        "aws/aws-sdk-php": "^3.0"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}

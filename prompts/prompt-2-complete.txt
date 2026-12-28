@@ -1,0 +1,190 @@
+# PROMPT 2 — DASHBOARD, CALENDAR & WORKSPACE
+
+Continue development of the existing BIZCORE application.
+
+Do not rebuild Phase 1. Inspect the existing code and database first. Preserve all working functionality.
+
+## 1. Main Dashboard
+
+Create a professional business dashboard.
+
+Welcome section:
+- Welcome back, [First Name].
+- Current date.
+- New button with dropdown.
+- Quick access to frequently used features.
+
+Statistics cards:
+- Storage Used.
+- Total Files.
+- Upcoming Events.
+- Installed Applications.
+- Team Members (Hosts only).
+
+Recent Files:
+- File icon.
+- Filename.
+- File type.
+- Last modified.
+- File size.
+- Actions menu.
+
+Upcoming Events:
+- Event name.
+- Date.
+- Time.
+- Location or meeting link.
+
+Quick Access:
+- Wordbase.
+- Spreadsheets.
+- Notes.
+- Assistant.
+
+Include an AppZone promotional banner.
+
+For Hosts, show:
+- Team activity.
+- Pending application requests.
+- Workspace statistics.
+
+For Free Members, show an appropriate Upgrade promotion.
+
+All statistics must come from actual database records.
+
+## 2. New Button
+
+Create a functional dropdown containing:
+
+- New Project.
+- New File.
+- New Folder.
+- New Message.
+- New Calendar Event.
+- New Note.
+- New Spreadsheet.
+- New Document.
+
+Each selection must open the correct application or creation dialog.
+
+## 3. Calendar Application
+
+Build a complete calendar system inspired by Google Calendar.
+
+Views:
+- Month.
+- Week.
+- Day.
+- Agenda.
+
+Functions:
+- Create event.
+- Edit event.
+- Delete event.
+- Recurring events.
+- Event reminders.
+- Color-coded events.
+- Event descriptions.
+- Start and end times.
+- All-day events.
+- Location.
+- Meeting links.
+- File attachments.
+- Invite attendees.
+
+Use a calendar library where appropriate instead of building an unreliable calendar grid from scratch.
+
+## 4. Calendar Database
+
+Create and connect:
+- calendars
+- calendar_events
+- event_attendees
+- event_reminders
+- calendar_permissions
+
+Support:
+- Personal calendars.
+- Shared team calendars.
+- Private events.
+- Team invitations.
+- Event permissions.
+
+A private event must never expose its details to unauthorized users.
+
+Store dates consistently and display them in each user's configured timezone.
+
+## 5. Team Calendar
+
+Hosts can create shared calendars.
+
+Team Members can view and interact with calendars according to their permissions.
+
+Implement server-side permission checks for every calendar operation.
+
+## 6. Notifications
+
+Create a notification center accessible from the top navigation.
+
+Support:
+- New invitations.
+- Accepted invitations.
+- Calendar reminders.
+- Application requests.
+- Application approvals.
+- Application rejections.
+- Successful purchases.
+- Billing notifications.
+- Storage warnings.
+- Support replies.
+
+Include:
+- Unread count.
+- Mark as read.
+- Mark all as read.
+- Notification history.
+- Notification preferences.
+
+## 7. Email Notifications
+
+Integrate the configured transactional email service.
+
+Use Resend through private server-side environment variables.
+
+Create reusable email templates for:
+- Welcome.
+- Email verification.
+- Password reset.
+- Team invitations.
+- Calendar invitations.
+- Notifications.
+
+Never expose email API credentials to JavaScript.
+
+If Resend is not configured, provide a clear configuration warning rather than pretending emails were sent.
+
+## 8. UI Requirements
+
+Maintain the same BIZCORE sidebar across every page.
+
+Create reusable dashboard cards, buttons, tables, dialogs, and notification components.
+
+Support desktop, tablet, and mobile.
+
+## 9. Testing
+
+Test:
+- Dashboard data accuracy.
+- Calendar CRUD operations.
+- Recurring events.
+- Calendar permissions.
+- Private event protection.
+- Notification delivery.
+- Email integration.
+- Mobile responsiveness.
+
+All displayed information must come from the backend.
+
+Do not use sample data in production.
+
+Complete and test this phase before moving to Phase 3.

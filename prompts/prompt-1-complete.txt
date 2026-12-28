@@ -1,0 +1,245 @@
+# PROMPT 1 — BIZCORE FOUNDATION, ARCHITECTURE & AUTHENTICATION
+
+You are the lead software architect and senior full-stack developer responsible for building BIZCORE, a commercial multi-user SaaS business productivity platform.
+
+Your task is to inspect the existing GitHub repository and build the complete technical foundation.
+
+## 1. Inspect the Existing Project
+
+Before writing code:
+
+1. Inspect every existing directory and file.
+2. Identify the current PHP version and framework.
+3. Inspect composer.json and existing dependencies.
+4. Inspect the existing database configuration.
+5. Identify existing frontend components, CSS, JavaScript, and assets.
+6. Identify existing working features that must be preserved.
+7. Identify missing components and configuration.
+
+Do not delete or overwrite existing working functionality.
+
+Use PHP 8.3+, Laravel where compatible with the existing project, MySQL/MariaDB for production, and SQLite for local testing. Use React or Vue for the frontend if already established. Document the chosen architecture before implementing it.
+
+The application must remain deployable on Hostinger.
+
+## 2. Establish Project Architecture
+
+Create a clean, organized architecture with separate responsibilities for:
+
+- Authentication.
+- Database.
+- API endpoints.
+- Business logic.
+- Frontend.
+- Reusable components.
+- Middleware.
+- Services.
+- Background processing.
+- Email.
+- Cloud storage.
+- Payments.
+- Administration.
+
+Use reusable components and a consistent naming convention.
+
+Create documentation explaining the directory structure.
+
+## 3. Database
+
+Create database migrations for:
+
+- users
+- profiles
+- roles
+- permissions
+- workspaces
+- workspace_members
+- invitations
+- plans
+- subscriptions
+- subscription_items
+- addons
+- payments
+- notifications
+- audit_logs
+
+Use foreign keys, indexes, unique constraints, and appropriate deletion rules.
+
+Support SQLite locally and MySQL/MariaDB on Hostinger.
+
+Use environment variables for database configuration.
+
+Never delete existing database tables or records during migrations.
+
+## 4. BIZCORE Branding and Interface
+
+Implement the official BIZCORE design system.
+
+Colors:
+- Primary Blue: #397CC5
+- Orange: #F28A32
+- Dark Gray: #303236
+- Medium Gray: #55595E
+- Black: #252729
+- White: #FFFFFF
+- Light Gray: #F4F5F7
+
+Create a professional business SaaS interface.
+
+Main layout:
+- Fixed dark-gray left sidebar.
+- BIZCORE logo at the top.
+- White workspace.
+- Compact top navigation.
+- Responsive mobile navigation.
+- Consistent icons.
+- Rounded cards.
+- Subtle shadows.
+
+Sidebar order:
+1. Dashboard
+2. Assistant
+3. Calendar
+4. Apps
+5. AppZone
+6. Storage
+7. Upgrade
+
+Bottom navigation:
+- Help
+- Support
+
+Top navigation:
+- Global Search
+- Notifications
+- Help
+- User Profile
+- Appearance Selector
+
+Implement Light Mode, Dark Mode, and System Default. Save the user's preference.
+
+## 5. Registration and Authentication
+
+Build fully functional:
+
+- Registration.
+- Login.
+- Logout.
+- Email verification.
+- Password reset.
+- Password confirmation.
+- Secure password hashing.
+- Session management.
+- CSRF protection.
+- Login rate limiting.
+
+Registration fields:
+- First Name
+- Last Name
+- Email
+- Password
+- Confirm Password
+- Terms and Privacy acceptance.
+
+Generate a unique 10-character case-sensitive alphanumeric username automatically.
+
+Example: Y82jK43pW3
+
+Use cryptographically secure random generation and database collision protection.
+
+Allow login using either email or username.
+
+## 6. Administrator Account
+
+Create a separate administrator authentication mechanism.
+
+Read:
+- ADMIN_NAME
+- ADMIN_EMAIL
+- ADMIN_PASSWORD
+
+from the private server environment.
+
+Do not create default administrator credentials.
+
+Do not commit .env.
+
+The administrator must use the regular login interface but receive access to the protected administration portal after successful authentication.
+
+## 7. Account Types
+
+Implement three account types:
+
+FREE MEMBER:
+- Individual account.
+- No team seats.
+- Free membership allowance.
+- Access to mandatory applications.
+- Access to eligible free AppZone applications.
+
+HOST:
+- Owns a business workspace.
+- Manages subscription.
+- Manages storage.
+- Invites Team Members.
+- Manages permissions.
+- Purchases applications.
+
+TEAM MEMBER:
+- Joins an existing Host workspace.
+- Uses authorized workspace resources.
+- Can request paid applications.
+- Cannot manage Host billing or subscriptions.
+
+A Team Member must not automatically become a Host when accepting an invitation.
+
+Support an individual account participating in another person's workspace.
+
+## 8. Onboarding
+
+After email verification, implement a 10-step onboarding experience.
+
+Collect:
+- Account/company name.
+- Company address.
+- Company phone.
+- Company email.
+- Website and social links.
+- Personal name.
+- Personal email.
+- Mobile phone.
+- Optional profile image.
+
+Display the generated BIZCORE ID.
+
+Allow company and personal email addresses to differ from the login email.
+
+Store profile images securely outside the public web root.
+
+## 9. Development Requirements
+
+Every form must validate data on the server.
+
+Every button must perform its intended action.
+
+Include loading states, success messages, error messages, and empty states.
+
+Create automated tests for registration, login, username uniqueness, roles, and permissions.
+
+## 10. Completion Requirements
+
+Before finishing:
+
+1. Run database migrations.
+2. Run automated tests.
+3. Fix errors.
+4. Verify registration and login.
+5. Verify administrator authentication.
+6. Test responsive layouts.
+7. Document every created or modified file.
+8. Document environment variables.
+9. Provide instructions for deployment on Hostinger.
+
+Do not begin Phase 2 until this foundation works.
+
+Report completed features, outstanding issues, and tests performed.
