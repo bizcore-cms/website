@@ -1188,6 +1188,7 @@ body.assistant-open .main-content { margin-left: 336px; }
 .landing-button span { font-size: 17px; font-weight: 400; line-height: 1; }
 .landing-button-small { min-height: 42px; padding: 0 17px; border: 1px solid #ffad55; border-radius: 8px; background: linear-gradient(135deg, #ff8a38, #e85f13); color: #fff; font-size: 12px; box-shadow: 0 0 26px #e85f134a, inset 0 1px 0 #ffffff2b; }
 .landing-button-small:hover { background: linear-gradient(135deg, #ffa24f, #f26b20); box-shadow: 0 0 34px #e85f1369, inset 0 1px 0 #ffffff38; }
+.landing-nav .landing-button-small:hover { color: #fff; font-weight: 700; }
 .landing-hero { display: grid; align-items: center; grid-template-columns: minmax(0, 1.18fr) minmax(0, .82fr); gap: 38px; width: min(1160px, calc(100% - 64px)); padding: 64px 0 0; margin: 0 auto; text-align: left; }
 .landing-hero-copy { position: relative; z-index: 1; grid-column: 1; grid-row: 1; }
 .workspace-showcase { grid-column: 2; grid-row: 1; }
