@@ -1,0 +1,241 @@
+# PROMPT 4 — APPLICATIONS, WORDbase, SPREADSHEETS, NOTES & AI ASSISTANT
+
+Continue the existing BIZCORE project.
+
+Build the application library and a fully functional AI Assistant.
+
+Do not replace working features from previous phases.
+
+## 1. Apps Library
+
+Create a dedicated Apps page.
+
+Mandatory applications:
+1. Wordbase.
+2. Spreadsheets.
+3. Notes.
+
+These three applications cannot be uninstalled.
+
+Create database-driven application records and installation records.
+
+Every application should have:
+- Application name.
+- Original icon.
+- Description.
+- Category.
+- Developer.
+- Installation status.
+- Pricing.
+- Open button.
+- Settings.
+- Uninstall option where permitted.
+
+Create additional demo applications:
+- TaskFlow.
+- InvoicePro.
+- ClientHub.
+- CampaignPro.
+- TeamConnect.
+- Analytics360.
+
+## 2. Wordbase
+
+Build a professional document editor.
+
+Features:
+- Rich text editing.
+- Headings.
+- Paragraphs.
+- Bold and italic.
+- Lists.
+- Tables.
+- Images.
+- Page formatting.
+- Document naming.
+- Auto-save.
+- Save status.
+- Storage integration.
+- Export to DOCX.
+- Export to PDF.
+
+Documents must be saved to the user's authorized BIZCORE storage.
+
+## 3. Spreadsheets
+
+Build a functional spreadsheet application.
+
+Features:
+- Rows and columns.
+- Cell editing.
+- Basic formulas.
+- SUM.
+- AVERAGE.
+- COUNT.
+- MIN.
+- MAX.
+- Cell formatting.
+- Multiple sheets.
+- Sorting.
+- Filtering.
+- Auto-save.
+- CSV export.
+- XLSX export.
+
+Use an established spreadsheet library where appropriate.
+
+Do not build a static spreadsheet demonstration.
+
+## 4. Notes
+
+Create a functional Notes application.
+
+Features:
+- Create notes.
+- Edit notes.
+- Delete notes.
+- Search notes.
+- Categories.
+- Favorites.
+- Rich text.
+- Auto-save.
+- Storage integration.
+
+Save notes in the database and support appropriate file export.
+
+## 5. BIZCORE Assistant
+
+Create a ChatGPT-style AI conversational interface.
+
+Name: BIZCORE Assistant.
+
+Use a blue AI icon.
+
+Interface:
+- Large central conversation area.
+- User messages aligned right.
+- Assistant messages aligned left.
+- Fixed message composer.
+- New Chat.
+- Conversation history.
+- Search conversations.
+- Copy response.
+- Regenerate response.
+- Thumbs-up and thumbs-down.
+- File attachments.
+- Loading indicators.
+- Streaming responses where supported.
+
+## 6. AI API Integration
+
+Connect a real AI API provider using server-side credentials.
+
+Environment variables should include:
+- AI_API_KEY
+- AI_API_BASE_URL
+- AI_MODEL
+
+Make the provider and model configurable.
+
+Support:
+- General questions.
+- Business writing.
+- Summaries.
+- Brainstorming.
+- Planning.
+- File analysis.
+- Document assistance.
+- Spreadsheet assistance.
+- Calendar assistance.
+
+Never expose AI credentials in frontend code.
+
+Never return fabricated responses when the API is unavailable.
+
+Show a clear error and retry option.
+
+## 7. Assistant Apps Drawer
+
+Add an Apps button near the top of the Assistant interface.
+
+Clicking it opens a white drawer from the right.
+
+Keep the conversation visible.
+
+Drawer contents:
+- Search Apps.
+- Category tabs.
+- Installed applications.
+- App icons.
+- App names.
+- Quick launch buttons.
+- Explore More Apps banner.
+- Go to AppZone button.
+
+Quick Tools:
+- Create Note.
+- Track Task.
+- New Event.
+
+Include a close button.
+
+Only show applications the current user is authorized to access.
+
+## 8. Assistant Integrations
+
+Allow the Assistant to work with:
+- Storage.
+- Calendar.
+- Wordbase.
+- Spreadsheets.
+- Notes.
+
+Implement secure server-side tools for accessing these services.
+
+Require user confirmation before creating, editing, deleting, sharing, or scheduling anything.
+
+The Assistant must never bypass normal workspace permissions.
+
+## 9. AI Usage Metering
+
+Track:
+- Monthly allowance.
+- Usage to date.
+- Remaining allowance.
+- Usage history.
+- Actual provider tokens.
+- Provider API costs.
+
+Plan allowances:
+
+Free Trial: 10 MB
+Starter: 50 MB
+Standard: 100 MB
+Pro: 150 MB
+Executive: 250 MB
+Corporate PRO: 500 MB
+
+Treat MB as configurable platform metering units, separate from actual provider tokens and API costs.
+
+Prevent users from bypassing limits through multiple conversations or sessions.
+
+## 10. Security and Testing
+
+Save conversations securely.
+
+Prevent cross-account conversation access.
+
+Test:
+- New chats.
+- Conversation history.
+- AI API requests.
+- Streaming.
+- Attachments.
+- Usage limits.
+- Application permissions.
+- Document editing.
+- Spreadsheet formulas.
+- Notes persistence.
+- Assistant integrations.
+
+Do not mark AI integration complete until real API requests work.

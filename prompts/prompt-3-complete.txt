@@ -1,0 +1,218 @@
+# PROMPT 3 — BIZCORE STORAGE & CLOUDFLARE R2
+
+Continue the existing BIZCORE application.
+
+Build a fully functional cloud storage platform using Cloudflare R2 and its S3-compatible API.
+
+Do not create a simulated file manager. Actual uploads and downloads must work.
+
+## 1. Cloudflare R2 Integration
+
+Connect Cloudflare R2 using server-side credentials.
+
+Environment variables:
+
+- R2_ACCOUNT_ID
+- R2_ACCESS_KEY_ID
+- R2_SECRET_ACCESS_KEY
+- R2_BUCKET_NAME
+- R2_ENDPOINT
+- R2_REGION
+
+Never expose R2 credentials to the browser.
+
+Use private buckets and server-generated presigned upload and download URLs.
+
+Use the AWS SDK for PHP or an appropriate S3-compatible library.
+
+## 2. Automatic User Storage Creation
+
+When a user registers, automatically create their storage namespace and initial drive.
+
+Use their generated BIZCORE username.
+
+Example username:
+
+Y82jK43pW3
+
+Drive naming convention:
+
+USD-Y82jK43pW3-001
+
+Additional drives:
+
+USD-Y82jK43pW3-002
+
+USD-Y82jK43pW3-003
+
+Continue incrementing drive numbers.
+
+Never reuse a deleted drive number.
+
+Use database transactions and unique constraints.
+
+Storage provisioning must be idempotent so registration retries never create duplicate drives.
+
+## 3. R2 Object Organization
+
+Use an organized object-key structure:
+
+users/USERNAME/drives/DRIVE-ID/files/FOLDER-ID/FILENAME
+
+The database must maintain:
+- User ownership.
+- Workspace ownership.
+- Drive ownership.
+- Folder hierarchy.
+- File metadata.
+- File size.
+- File type.
+- Storage usage.
+- Sharing permissions.
+- Deleted files.
+- File versions.
+
+Do not rely on folder structures in R2 as the source of truth. Manage folder hierarchy through the database.
+
+## 4. Storage Interface
+
+Create a professional Google Drive-inspired interface.
+
+Storage navigation:
+- Recent Files.
+- Favorites.
+- My Drives.
+- Shared with Me.
+- Trash.
+
+Main workspace:
+- Breadcrumb navigation.
+- Search.
+- Grid/List view.
+- Sort options.
+- Upload button.
+- New Folder button.
+- File and folder listings.
+- File action menus.
+
+## 5. File Operations
+
+Implement real functionality for:
+
+- Upload files.
+- Download files.
+- Create folders.
+- Rename files.
+- Rename folders.
+- Move files.
+- Move folders.
+- Copy files.
+- Delete files.
+- Restore files.
+- Permanently delete files.
+- Favorite files.
+- Search files.
+- Sort files.
+- Preview files.
+- View version history.
+
+Include drag-and-drop uploads with progress indicators.
+
+## 6. File Support
+
+Support:
+
+- PDF.
+- DOCX.
+- XLSX.
+- CSV.
+- TXT.
+- PNG.
+- JPG.
+- JPEG.
+- ZIP.
+
+Implement appropriate previews for:
+- Images.
+- PDFs.
+- Wordbase documents.
+- Spreadsheets.
+- Text files.
+
+Validate file extensions, MIME types, file sizes, and authorization on the server.
+
+## 7. File Sharing
+
+Allow authorized sharing with Team Members.
+
+Permissions:
+- View.
+- Edit.
+- Download.
+
+Support:
+- Expiration dates.
+- Revoke access.
+- Shared file history.
+- Shared folder access.
+
+Check permissions on every request.
+
+Never expose permanent public R2 URLs.
+
+## 8. Storage Allowances
+
+Enforce membership limits and purchased add-ons.
+
+Initial plan allowances:
+
+Free Trial: 5 GB
+Starter: 20 GB
+Standard: 50 GB
+Pro: 100 GB
+Executive: 250 GB
+Corporate PRO: 500 GB
+
+Display:
+- Total storage.
+- Used storage.
+- Remaining storage.
+- Usage percentage.
+- Additional purchased storage.
+
+Warn users at configurable usage thresholds.
+
+Prevent uploads that exceed available storage.
+
+Do not allow concurrent uploads to bypass storage limits. Reserve upload capacity and reconcile completed or expired uploads.
+
+## 9. Security
+
+Ensure users cannot access another user's files by changing a URL, drive ID, folder ID, or file ID.
+
+Verify ownership and workspace membership on the server.
+
+Use expiring presigned URLs.
+
+Implement secure file validation and upload restrictions.
+
+Keep deleted files in Trash until permanently deleted.
+
+## 10. Testing
+
+Test:
+- R2 connectivity.
+- Uploads.
+- Downloads.
+- Folder creation.
+- Rename and move.
+- Sharing.
+- Storage limits.
+- Deleted-file restoration.
+- Permission isolation.
+- Large-file handling.
+- Failed upload cleanup.
+
+Provide an R2 setup guide for Hostinger.
+
+Do not proceed until actual file upload and download operations work.

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/authorization.php';
 
 function bizcore_start_session(): void
 {
@@ -155,10 +156,19 @@ function bizcore_random_username(int $length = 10): string
 
 function bizcore_register_user(string $firstName, string $lastName, string $email, string $password): array
 {
+    $firstName = trim($firstName);
+    $lastName = trim($lastName);
     $database = bizcore_database();
     $normalizedEmail = strtolower(trim($email));
-    $now = gmdate('Y-m-d H:i:s');
+    if ($firstName === '' || $lastName === '' || !filter_var($normalizedEmail, FILTER_VALIDATE_EMAIL)) {
+        throw new InvalidArgumentException('A first name, last name, and valid email address are required.');
+    }
+    if (strlen($firstName) > 100 || strlen($lastName) > 100 || strlen($password) < 8) {
+        throw new InvalidArgumentException('Names must be 100 characters or fewer and passwords must contain at least 8 characters.');
+    }
 
+    $now = gmdate('Y-m-d H:i:s');
+    $token = bin2hex(random_bytes(32));
     $database->beginTransaction();
     $userId = 0;
     try {
@@ -167,12 +177,13 @@ function bizcore_register_user(string $firstName, string $lastName, string $emai
             try {
                 $statement = $database->prepare(
                     'INSERT INTO users
-                        (first_name, last_name, email, username, password_hash, terms_accepted_at, primary_role, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, "free", ?, ?)'
+                        (first_name, last_name, email, username, password_hash, terms_accepted_at, primary_role,
+                         email_verified_at, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, "free", NULL, ?, ?)'
                 );
                 $statement->execute([
-                    trim($firstName),
-                    trim($lastName),
+                    $firstName,
+                    $lastName,
                     $normalizedEmail,
                     $username,
                     password_hash($password, PASSWORD_DEFAULT),
@@ -217,15 +228,58 @@ function bizcore_register_user(string $firstName, string $lastName, string $emai
              VALUES (?, ?, "host", "{}", ?, ?)'
         );
         $membershipStatement->execute([$workspaceId, $userId, $now, $now]);
+        $database->prepare(
+            'INSERT INTO workspace_members (workspace_id, user_id, role, permissions, joined_at, invited_at)
+             VALUES (?, ?, "host", "{}", ?, ?)'
+        )->execute([$workspaceId, $userId, $now, $now]);
+        bizcore_assign_role($database, $userId, 'free_member', null, $now);
+        bizcore_assign_role($database, $userId, 'host', $workspaceId, $now);
 
         $database->prepare('UPDATE users SET active_workspace_id = ?, updated_at = ? WHERE id = ?')
             ->execute([$workspaceId, $now, $userId]);
 
-        $driveName = 'USD-' . $username . '-001';
         $database->prepare(
-            'INSERT INTO storage_drives (user_id, username, drive_name, drive_number, created_at)
-             VALUES (?, ?, ?, 1, ?)'
-        )->execute([$userId, $username, $driveName, $now]);
+            'INSERT INTO calendars (workspace_id, owner_user_id, name, calendar_type, created_at)
+             VALUES (?, ?, "Personal", "personal", ?)'
+        )->execute([$workspaceId, $userId, $now]);
+        $calendarId = (int) $database->lastInsertId();
+        $database->prepare(
+            'INSERT INTO calendar_permissions (calendar_id, user_id, permission, updated_at)
+             VALUES (?, ?, "manage", ?)'
+        )->execute([$calendarId, $userId, $now]);
+        $installApplication = $database->prepare(
+            'INSERT INTO application_installations (workspace_id, application_id, installed_by, installed_at)
+             SELECT ?, id, ?, ? FROM applications WHERE mandatory = 1'
+        );
+        $installApplication->execute([$workspaceId, $userId, $now]);
+        $preference = $database->prepare(
+            'INSERT INTO user_preferences (user_id, appearance, time_zone, updated_at) VALUES (?, "system", "UTC", ?)'
+        );
+        $preference->execute([$userId, $now]);
+        $notificationPreference = $database->prepare(
+            'INSERT INTO notification_preferences (user_id, category, updated_at) VALUES (?, ?, ?)'
+        );
+        foreach (['calendar', 'workspace', 'billing', 'support'] as $category) {
+            $notificationPreference->execute([$userId, $category, $now]);
+        }
+
+        $driveName = 'USD-' . $username . '-001';
+        $driveStatement = $database->prepare(
+            'INSERT INTO storage_drives (user_id, workspace_id, username, drive_name, drive_number, created_at)
+             SELECT ?, ?, ?, ?, 1, ?
+             WHERE NOT EXISTS (SELECT 1 FROM storage_drives WHERE user_id = ? AND drive_number = 1)'
+        );
+        $driveStatement->execute([$userId, $workspaceId, $username, $driveName, $now, $userId]);
+
+        $database->prepare(
+            'INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, created_at)
+             VALUES (?, ?, ?, ?)'
+        )->execute([
+            $userId,
+            hash('sha256', $token),
+            gmdate('Y-m-d H:i:s', time() + 86400),
+            $now,
+        ]);
 
         $database->commit();
     } catch (Throwable $exception) {
@@ -234,17 +288,6 @@ function bizcore_register_user(string $firstName, string $lastName, string $emai
         }
         throw $exception;
     }
-
-    $token = bin2hex(random_bytes(32));
-    $database->prepare(
-        'INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, created_at)
-         VALUES (?, ?, ?, ?)'
-    )->execute([
-        $userId,
-        hash('sha256', $token),
-        gmdate('Y-m-d H:i:s', time() + 86400),
-        $now,
-    ]);
 
     return [
         'id' => $userId,
@@ -287,12 +330,37 @@ function bizcore_verify_email(string $token): bool
 function bizcore_login(string $identifier, string $password): array
 {
     $identifier = trim($identifier);
+    $identifierHash = hash('sha256', strtolower($identifier));
+    $addressHash = hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+    $database = bizcore_database();
+    $now = gmdate('Y-m-d H:i:s');
+    $windowStart = gmdate('Y-m-d H:i:s', time() - 900);
+    $database->prepare('DELETE FROM login_attempts WHERE created_at < ?')
+        ->execute([gmdate('Y-m-d H:i:s', time() - 86400)]);
+    $attemptsStatement = $database->prepare(
+        'SELECT COUNT(*) FROM login_attempts
+         WHERE identifier_hash = ? AND address_hash = ? AND successful = 0 AND created_at >= ?'
+    );
+    $attemptsStatement->execute([$identifierHash, $addressHash, $windowStart]);
+    if ((int) $attemptsStatement->fetchColumn() >= 5) {
+        throw new RuntimeException('Too many unsuccessful sign-in attempts. Try again later.');
+    }
+
     $admin = bizcore_admin_config();
     if ($admin && strtolower($identifier) === $admin['email']) {
         if (!hash_equals($admin['password'], $password)) {
+            $database->prepare(
+                'INSERT INTO login_attempts (identifier_hash, address_hash, successful, created_at) VALUES (?, ?, 0, ?)'
+            )->execute([$identifierHash, $addressHash, $now]);
             throw new RuntimeException('The username/email or password is incorrect.');
         }
 
+        $database->prepare(
+            'INSERT INTO login_attempts (identifier_hash, address_hash, successful, created_at) VALUES (?, ?, 1, ?)'
+        )->execute([$identifierHash, $addressHash, $now]);
+        $database->prepare(
+            'DELETE FROM login_attempts WHERE identifier_hash = ? AND address_hash = ? AND successful = 0'
+        )->execute([$identifierHash, $addressHash]);
         session_regenerate_id(true);
         unset($_SESSION['user_id']);
         $_SESSION['admin_authenticated'] = true;
@@ -300,7 +368,6 @@ function bizcore_login(string $identifier, string $password): array
         return bizcore_admin_user($admin);
     }
 
-    $database = bizcore_database();
     if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
         $statement = $database->prepare('SELECT * FROM users WHERE email = ?');
         $statement->execute([strtolower($identifier)]);
@@ -313,12 +380,23 @@ function bizcore_login(string $identifier, string $password): array
     }
     $user = $statement->fetch();
     if (!$user || !password_verify($password, $user['password_hash'])) {
+        $database->prepare(
+            'INSERT INTO login_attempts (identifier_hash, address_hash, successful, created_at) VALUES (?, ?, 0, ?)'
+        )->execute([$identifierHash, $addressHash, $now]);
         throw new RuntimeException('The username/email or password is incorrect.');
     }
     if (empty($user['email_verified_at'])) {
+        $database->prepare(
+            'INSERT INTO login_attempts (identifier_hash, address_hash, successful, created_at) VALUES (?, ?, 0, ?)'
+        )->execute([$identifierHash, $addressHash, $now]);
         throw new RuntimeException('Please verify your email address before signing in.');
     }
-
+    $database->prepare(
+        'INSERT INTO login_attempts (identifier_hash, address_hash, successful, created_at) VALUES (?, ?, 1, ?)'
+    )->execute([$identifierHash, $addressHash, $now]);
+    $database->prepare(
+        'DELETE FROM login_attempts WHERE identifier_hash = ? AND address_hash = ? AND successful = 0'
+    )->execute([$identifierHash, $addressHash]);
     session_regenerate_id(true);
     unset($_SESSION['admin_authenticated'], $_SESSION['admin_email']);
     $_SESSION['user_id'] = (int) $user['id'];

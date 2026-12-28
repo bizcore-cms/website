@@ -1,0 +1,340 @@
+# PROMPT 6 — SUPER ADMIN, SECURITY, FINAL TESTING & PRODUCTION LAUNCH
+
+You are completing the final development phase of BIZCORE.
+
+Inspect the entire existing project, including all six development phases.
+
+Do not rebuild the application. Complete missing functionality, fix defects, strengthen security, and prepare the platform for production.
+
+## 1. Super Admin Portal
+
+Create a separate protected Super Admin portal.
+
+Only authorized administrators can access it.
+
+Create administration navigation:
+
+- Overview.
+- Members.
+- Memberships.
+- Payments.
+- Applications.
+- AppZone.
+- Advertising.
+- Storage.
+- AI Management.
+- Support Tickets.
+- System Settings.
+- Audit Logs.
+
+## 2. Admin Dashboard
+
+Display real database statistics:
+
+- Total Users.
+- Free Members.
+- Hosts.
+- Team Members.
+- Active Subscriptions.
+- Monthly Recurring Revenue.
+- Annual Recurring Revenue.
+- Storage Consumption.
+- AI Usage.
+- Installed Applications.
+- Marketplace Sales.
+- Pending Support Tickets.
+
+Create visual graphs and charts.
+
+Include recent system activity.
+
+## 3. User Management
+
+Allow administrators to:
+
+- Search users.
+- View account details.
+- View account type.
+- View subscription.
+- View storage usage.
+- View AI usage.
+- Suspend accounts.
+- Restore accounts.
+- Manage account status.
+
+Never expose passwords or payment card details.
+
+Record administrative changes in audit logs.
+
+## 4. Membership Administration
+
+Allow administrators to:
+
+- Create membership plans.
+- Edit membership plans.
+- Change pricing.
+- Change storage allowances.
+- Change Assistant allowances.
+- Change team seats.
+- Manage add-ons.
+- View subscriptions.
+- Review payment records.
+
+Ensure changes do not unexpectedly overwrite existing customer subscription terms.
+
+## 5. AppZone Administration
+
+Create administration tools for:
+
+- Application approvals.
+- Application rejections.
+- Marketplace listing management.
+- Developer management.
+- Application pricing.
+- Featured advertisements.
+- Advertising purchases.
+- Marketplace transactions.
+- Commissions and payouts where applicable.
+
+Require administrator approval before applications and advertisements appear publicly.
+
+## 6. Featured Advertising Management
+
+Allow developers or approved vendors to purchase featured placement.
+
+Advertising durations:
+- 7 days.
+- 14 days.
+- 30 days.
+
+Track:
+- Advertising purchases.
+- Start dates.
+- Expiration dates.
+- Impressions.
+- Clicks.
+- Approval status.
+
+Automatically remove expired advertisements from featured placement.
+
+## 7. Storage Administration
+
+Display:
+- Total R2 storage.
+- Storage consumed.
+- User storage consumption.
+- Drive metadata.
+- Storage errors.
+- R2 operation monitoring.
+
+Do not allow administrators to casually browse private user file contents.
+
+## 8. AI Administration
+
+Allow administrators to:
+- Configure AI provider.
+- Configure models.
+- Set usage limits.
+- Monitor API usage.
+- Monitor API costs.
+- Review errors.
+- Configure safety settings.
+
+Keep AI credentials private.
+
+## 9. Support System
+
+Build a complete support ticket system.
+
+Users can:
+- Create tickets.
+- Select categories.
+- Enter descriptions.
+- Attach files.
+- View ticket status.
+- Reply to support.
+
+Administrators can:
+- Review tickets.
+- Assign tickets.
+- Reply.
+- Change status.
+- Close tickets.
+
+Display support availability according to membership.
+
+## 10. Global Security Review
+
+Audit the complete application.
+
+Check:
+
+- Password hashing.
+- CSRF protection.
+- XSS prevention.
+- SQL injection prevention.
+- Rate limiting.
+- Session security.
+- Email verification.
+- Two-factor authentication.
+- Role-based access.
+- Workspace isolation.
+- Server-side permissions.
+- File upload security.
+- R2 bucket privacy.
+- Presigned URL expiration.
+- API authentication.
+- Stripe webhook verification.
+- Audit logging.
+- Database backups.
+
+Test direct API requests and attempts to access another user's information.
+
+A user must never be able to access another workspace's information by changing an ID or URL.
+
+## 11. Error Handling and Performance
+
+Implement:
+- Centralized error handling.
+- Application logging.
+- Database error handling.
+- API error handling.
+- Background job monitoring where supported.
+- Loading indicators.
+- Retry mechanisms.
+- Empty states.
+- User-friendly error messages.
+
+Optimize database queries.
+
+Add appropriate indexes.
+
+Avoid unnecessary API requests.
+
+Optimize frontend assets.
+
+## 12. Production Environment
+
+Prepare the application for Hostinger deployment.
+
+Create and document:
+
+- Production environment configuration.
+- Database connection.
+- Composer dependencies.
+- Frontend build process if required.
+- Database migrations.
+- Database seeders.
+- Cloudflare R2 configuration.
+- Stripe configuration.
+- Resend email configuration.
+- AI API configuration.
+- Administrator account configuration.
+- Cron jobs and background workers where required.
+- Backup and recovery procedures.
+
+Use environment variables for all secrets.
+
+Never commit .env.
+
+Preserve existing production database records.
+
+Ensure the web server document root points to the correct public directory and private application files are inaccessible from the browser.
+
+## 13. Demo Mode
+
+Create a clearly separated demo mode.
+
+Include:
+- Sample Free Member.
+- Sample Host.
+- At least two Team Members.
+- Sample files and folders.
+- Sample calendar events.
+- Sample Assistant conversations.
+- Three mandatory applications.
+- Six AppZone applications.
+- Two featured advertisements.
+- Sample membership plans.
+- Sample application requests.
+
+Allow resetting demo data.
+
+Use simulated payments only in demo mode.
+
+Never mix demo records with real production billing.
+
+## 14. Final Testing
+
+Run comprehensive tests for:
+
+- Registration.
+- Login.
+- Email verification.
+- Onboarding.
+- Dashboard.
+- Calendar.
+- Storage.
+- R2 uploads and downloads.
+- Wordbase.
+- Spreadsheets.
+- Notes.
+- Assistant.
+- AI usage limits.
+- AppZone.
+- App purchases.
+- Team requests.
+- Stripe subscriptions.
+- Webhooks.
+- Add-ons.
+- Team invitations.
+- Permissions.
+- Admin portal.
+- Notifications.
+- Support tickets.
+- Mobile responsiveness.
+
+Fix critical errors before launch.
+
+Do not claim a test passed unless it was actually executed.
+
+## 15. Final Deliverables
+
+Provide:
+
+1. Complete source code.
+2. Frontend source.
+3. Backend source.
+4. Database migrations.
+5. Database seeders.
+6. API documentation.
+7. .env.example.
+8. Hostinger deployment guide.
+9. Cloudflare R2 configuration guide.
+10. Stripe configuration guide.
+11. Resend configuration guide.
+12. AI API configuration guide.
+13. Administrator setup instructions.
+14. Demo account instructions.
+15. Backup and recovery instructions.
+16. Security testing report.
+
+## FINAL REQUIREMENT
+
+BIZCORE must be a working commercial SaaS application.
+
+Do not leave important buttons inactive.
+
+Do not use fake payments, fake storage uploads, or simulated AI responses in production.
+
+Clearly identify any external service that still requires credentials or configuration.
+
+At the end, provide a complete development report showing:
+- Completed functionality.
+- Files created and modified.
+- Database changes.
+- Tests executed.
+- Outstanding problems.
+- Production configuration requirements.
+
+Do not declare BIZCORE production-ready until critical security, payment, storage, authentication, and authorization tests have passed.

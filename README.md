@@ -94,6 +94,16 @@ Use server-generated presigned URLs for authorized file uploads and downloads.
 
 Keep all API keys, secrets, and credentials in environment variables.
 
+BIZCORE Assistant uses an OpenAI-compatible chat-completions API configured
+with `AI_API_KEY`, `AI_API_BASE_URL`, and `AI_MODEL`. Assistant responses are
+never simulated when the provider is unavailable. The platform allowance
+measures combined UTF-8 prompt/context and response bytes against plan units;
+provider-reported token counts and costs are stored separately. Monthly
+allowances are 10, 50, 100, 150, 250, and 500 platform MiB for Free Trial,
+Starter, Standard, Pro, Executive, and Corporate PRO. A configured provider
+is required to send real requests. Workspace context is opt-in and read-only;
+text attachments support `.txt`, `.csv`, `.md`, and `.json` files.
+
 ---
 
 # 3. OFFICIAL BIZCORE BRANDING
@@ -224,6 +234,18 @@ Requirements:
 Do not use the user's email address as their public username.
 
 Users can sign in with either their email address or their case-sensitive username. The configured administrator can sign in through the same login form using `ADMIN_EMAIL` and `ADMIN_PASSWORD` from the server environment or the project-root `.env` file. Keep `.env` private and do not commit it. Administrator credentials are checked separately from member accounts and do not require email verification.
+
+After the first verified sign-in, members complete a 10-step onboarding flow before opening the dashboard. It collects the account/company name, optional company address and phone, company email, optional website and social links, personal name and email, mobile phone, and an optional profile image. Company and personal email default to the login email, with an option to use a different address. The member's generated username is shown as their BIZCORE ID. Uploaded profile images are limited to JPEG, PNG, or WebP and stored outside the public web root.
+
+### Administrator login setup
+
+Copy `.env.example` to `.env` only if a project-root `.env` file does not already exist. Keep any existing settings, then set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `.env`. Use an email address you control and generate a unique password locally:
+
+```sh
+php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'
+```
+
+Paste the generated value into `ADMIN_PASSWORD` without sharing or committing it. The administrator can then sign in through `account.php?action=login`; no default administrator account is created when these settings are blank or invalid.
 
 ### Account types
 
@@ -875,9 +897,25 @@ Do not reuse a deleted drive number.
 
 ### R2 storage organization
 
-Use a logical object-key structure such as:
+User files in BIZCORE Storage use a logical object-key structure such as:
 
 `users/Y82jK43pW3/drives/USD-Y82jK43pW3-001/files/...`
+
+Private profile images, calendar attachments, and Assistant attachments also
+stay under that user's prefix, in `profile-images/`, `calendar-events/`, and
+`assistant-attachments/` respectively. Their database records retain ownership
+and access rules; their object contents are private R2 objects.
+
+AppZone marketplace assets use a separate namespace:
+
+`apps/taskflow/releases/1.0.0/package.zip`
+
+Only active marketplace listings (`mandatory = 0`) receive an `apps/<app_key>/`
+prefix. Default BIZCORE apps (Wordbase, Spreadsheets, Notes, and Calendar) are
+provided by the application itself and must never be published under `apps/`.
+R2 directories are key prefixes; the namespace provisioning command writes
+private `.keep` marker objects so the user and AppZone prefixes are visible in
+the bucket before their first upload.
 
 Use the database to track:
 - User ownership.
@@ -1524,12 +1562,239 @@ The final result should be a professional, fully functional, secure, scalable Sa
 
 # 27. HOSTINGER DASHBOARD PREVIEW
 
-The current first-pass preview is a standalone PHP dashboard. It is an interactive visual preview, not the finished SaaS application: its workspace content is sample data, and it has no authentication, database, file storage, real calendar, AI, or payment integrations.
+The current dashboard is still a visual preview with sample workspace data.
+The repository now also includes a PHP account foundation with SQLite/MySQL
+schema, registration, email verification, login, password reset, onboarding,
+and an environment-configured administrator overview. File storage, calendar,
+AI, and payment integrations are not connected in this foundation.
 
 ## Upload to Hostinger
 
-1. Make sure the hosting plan has PHP enabled.
-2. Upload `index.php` and the complete `assets` folder into the domain's document root (usually `public_html`).
-3. Open the domain in a browser. No package installation, database, or build step is needed.
+See the foundation setup and deployment steps above for the full upload
+inventory, database migration, and production configuration.
 
-The preview includes a responsive dashboard, recent-file search, a saved appearance preference, mobile navigation, and clear notices for actions that require backend services. It makes no external font or runtime requests.
+The dashboard includes a responsive layout, recent-file search, appearance
+selection, mobile navigation, and notices for actions that require later-phase
+services. It makes no external font or runtime requests.
+
+---
+
+# Dashboard and calendar phase
+
+The dashboard now reads file, storage, event, application, team, request, and
+activity data from the database. Calendar events support month, week, day, and
+agenda views; shared-calendar permissions are checked server-side; private
+event details are filtered before being returned. Workspace invitations,
+switching between joined workspaces, notification history/preferences, and
+Resend-backed email templates are part of the current native-PHP foundation.
+The additive migration is `database/migrations/20270110_000001_dashboard_calendar.php`.
+
+The application intentionally remains server-rendered PHP with vanilla
+JavaScript and CSS; no external calendar CDN or frontend package was added.
+The month view uses a fixed six-week grid and the other views use
+server-computed date ranges, avoiding runtime dependencies. See
+[docs/architecture.md](docs/architecture.md) for boundaries, schema, and file
+responsibilities.
+
+Calendar reminders can be processed through authenticated application
+requests, or reliably on a Hostinger Cron schedule:
+
+```sh
+php /path/to/website/cron/calendar-reminders.php
+```
+
+Set the Hostinger Cron frequency to match the desired reminder precision.
+Event attachments are limited to 10 MB and stored under `private/`; Apache
+rules deny direct access and downloads require an authenticated calendar
+permission check. Workspace file uploads are limited to 25 MB, stored under
+`private/workspace-files/`, and downloaded only through authenticated,
+workspace-membership-checked requests. Dashboard storage totals use persisted
+upload sizes.
+
+## Local setup
+
+Requirements: PHP 8.3+, PDO SQLite, mbstring, DOM, zlib, fileinfo, cURL,
+Composer, and a web server.
+The current repository has been checked with PHP 8.4. Install the AWS SDK and
+initialize the local schema:
+
+## Local setup
+
+Requirements: PHP 8.3+, PDO SQLite, fileinfo, cURL, Composer, and a web server.
+The current repository has been checked with PHP 8.4. To initialize the local
+SQLite schema and apply additive migrations:
+
+```sh
+composer install
+php migrate.php
+php tests/run.php
+node tests/spreadsheet-formulas.js
+php -S 127.0.0.1:8000
+```
+
+Open `http://127.0.0.1:8000/`. Registration requires email verification before
+sign-in and onboarding. For local email-link testing without Resend, the
+verification URL is recorded under `data/`; delivery is reported as
+unconfigured and is never represented as successful.
+
+## Environment variables
+
+Copy `.env.example` to a private `.env` file when the hosting environment does
+not provide environment variables directly. Never commit `.env`.
+
+| Variable | Purpose |
+|---|---|
+| `APP_ENV` | Set to `production` on the live site. |
+| `BIZCORE_APP_URL` | Canonical site base URL used for email links; set the HTTPS URL in production. |
+| `BIZCORE_DB_DSN` | Optional complete PDO connection string. |
+| `BIZCORE_DB_HOST` | MySQL/MariaDB server; leave unset to use local SQLite. |
+| `BIZCORE_DB_PORT` | MySQL/MariaDB port; defaults to `3306`. |
+| `BIZCORE_DB_NAME` | Production database name. |
+| `BIZCORE_DB_USER` | Database user. |
+| `BIZCORE_DB_PASSWORD` | Database password. |
+| `R2_ACCOUNT_ID` | Cloudflare account ID; used to derive the standard R2 endpoint when `R2_ENDPOINT` is empty. |
+| `R2_ACCESS_KEY_ID` | Private S3-compatible access key ID, scoped to the storage bucket. |
+| `R2_SECRET_ACCESS_KEY` | Private R2 secret access key. Never send it to the browser. |
+| `R2_BUCKET_NAME` | Private Cloudflare R2 bucket name. |
+| `R2_ENDPOINT` | HTTPS S3-compatible endpoint, normally `https://<account-id>.r2.cloudflarestorage.com`. |
+| `R2_REGION` | R2 signing region; use `auto` unless Cloudflare specifies otherwise. |
+| `BIZCORE_STORAGE_WARNING_PERCENT` | Storage-usage warning threshold, clamped to 50–100%; defaults to `80`. |
+| `AI_API_KEY` | Private server-side API key for the configured AI provider. Never expose it to JavaScript. |
+| `AI_API_BASE_URL` | HTTPS API root or full `/chat/completions` endpoint for an OpenAI-compatible provider. |
+| `AI_MODEL` | Provider model identifier. |
+| `AI_STREAMING` | Use server-streamed responses unless set to `false`, `off`, or `0`; defaults to enabled. |
+| `AI_MAX_OUTPUT_TOKENS` | Maximum provider output tokens per response, clamped to 128–8192; defaults to `2048`. |
+| `AI_USAGE_UNIT_BYTES` | Bytes per platform Assistant MiB allowance unit; defaults to `1048576` (one MiB). |
+| `RESEND_API_KEY` | Private server-side Resend API key. Never expose it to JavaScript. |
+| `BIZCORE_RESEND_FROM` | Verified sender address for transactional email. |
+| `BIZCORE_MAIL_FROM` | Legacy sender fallback; prefer `BIZCORE_RESEND_FROM`. |
+| `STRIPE_SECRET_KEY` | Private Stripe API key; use an `sk_test_` key until test-mode checkout and webhooks are verified. |
+| `STRIPE_PUBLISHABLE_KEY` | Stripe publishable key. Payment details are collected by Stripe, never by BIZCORE. |
+| `STRIPE_WEBHOOK_SECRET` | Private signing secret for the `stripe-webhook.php` endpoint. |
+| `STRIPE_ALLOW_LIVE_MODE` | Must remain `false` until production activation is explicitly approved. |
+| `ADMIN_NAME` | Display name for the environment-configured administrator. |
+| `ADMIN_EMAIL` | Administrator sign-in email. |
+| `ADMIN_PASSWORD` | Administrator sign-in secret. No default administrator is created. |
+
+Production needs PHP's PDO MySQL driver in addition to the local PDO SQLite
+driver. The current development container has PDO SQLite but not PDO MySQL, so
+the production driver must be confirmed on the Hostinger account.
+
+## Cloudflare R2 storage setup
+
+1. Create a **private** R2 bucket. Create an S3 API token with read/write
+   access limited to that bucket; keep both credentials in Hostinger's private
+   environment, never in JavaScript or a public `.env` file.
+2. Set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+   `R2_BUCKET_NAME`, and `R2_REGION=auto`. `R2_ENDPOINT` may be left blank to
+   derive the account endpoint, or set explicitly to the HTTPS R2 S3 endpoint.
+3. Configure bucket CORS for the exact HTTPS BIZCORE origin. Allow `PUT`, `GET`,
+   and `HEAD`, and the `Content-Type` request header. Do not enable public
+   bucket access or public object URLs. Presigned requests expire after ten
+   minutes for uploads and five minutes for downloads/previews.
+4. Install the PHP SDK: run `composer install --no-dev --optimize-autoloader`
+   on the server, or build `vendor/` in a trusted deployment environment and
+   upload it with `composer.json` and `composer.lock`.
+5. Apply the additive migration with `php migrate.php`. New registrations
+   automatically receive a `USD-<username>-001` drive; additional drive
+   numbers are permanent and are not reused.
+6. Run `php scripts/provision-r2-namespaces.php` to create/ensure private
+   `users/<username>/` and active AppZone `apps/<app_key>/` prefixes, including
+   each current user's drive root and private upload categories. Rerun after
+   adding marketplace listings or if you need to provision new accounts in
+   advance.
+7. Run `php tests/r2-integration.php` from the server to verify a real
+   presigned upload, HEAD check, and download round-trip. The test removes its
+   temporary object. This check requires working credentials and a bucket with
+   read/write access.
+
+The browser uploads directly to R2 through server-generated presigned URLs, so
+PHP `upload_max_filesize` does not set the object limit. Single-object uploads
+are capped at 5 GB; browser/R2 network failures leave expiring reservations,
+which are reconciled on the next upload or by a Hostinger Cron job running
+`php /path/to/website/cron/storage-cleanup.php`. Workspace quota reservations are
+serialized per workspace to prevent concurrent uploads exceeding plan
+allowances. The initial limits are 5, 20, 50, 100, 250, and 500 GiB for Free
+Trial, Starter, Standard, Pro, Executive, and Corporate PRO; active rows in
+`workspace_storage_addons` add purchased capacity.
+
+## Hostinger deployment
+
+1. Create a MySQL/MariaDB database and a least-privilege database user in
+   Hostinger. Enable PHP 8.3+ and PDO MySQL.
+2. Upload the PHP entry points, `lib/`, `database/`, `assets/`, and `migrate.php`.
+   Do not upload `.env`, local database backups, or development mail logs.
+3. Configure database, administrator, canonical HTTPS URL, and Resend variables
+   in the private hosting environment. To enable BIZCORE Assistant, also set
+   `AI_API_KEY`, `AI_API_BASE_URL`, and `AI_MODEL`. Keep all credentials
+   server-side and verify that the sender domain is authorized in Resend.
+   For billing validation, configure Stripe test keys and a test webhook
+   signing secret; do not enable live keys or set `STRIPE_ALLOW_LIVE_MODE=true`.
+4. Back up the database, then run `php migrate.php` from SSH or a one-time
+   deployment command. Check that the migration exits successfully before
+   serving the updated code. Migrations create or extend structures and do not
+   drop tables or records.
+5. Add Hostinger Cron jobs for `php /path/to/website/cron/calendar-reminders.php`
+   at the desired reminder frequency, `php /path/to/website/cron/storage-cleanup.php`
+   to remove abandoned R2 uploads, and `php /path/to/website/cron/billing-trial-expiration.php`
+   daily to notify owners when trials expire.
+6. Configure Stripe's webhook endpoint as `https://<site>/stripe-webhook.php`
+   and subscribe to Checkout completion/expiration, subscription lifecycle,
+   and invoice paid/failed events. Complete plan, add-on, AppZone purchase,
+   cancellation, payment-failure, and duplicate-webhook tests using Stripe test
+   cards and the test webhook secret before considering billing production-ready.
+7. Verify HTTPS, Resend email delivery, R2 integration, administrator sign-in,
+   calendar/team permissions, and database connectivity on the deployed site.
+8. Keep `data/` and private uploads out of public HTTP access. Use
+   Hostinger backups or a separate protected backup destination for database
+   recovery; do not expose backups as downloadable files.
+
+Stripe Checkout, signed/idempotent webhook processing, plan changes, recurring
+add-ons, AppZone subscriptions, and payment history are implemented. They have
+not been exercised against Stripe test credentials in this environment; keep
+production billing disabled until those workflows pass. Support reply
+workflows and third-party AppZone integrations remain unimplemented. BIZCORE
+Assistant's real provider client, streaming, and quota metering are implemented,
+but live requests require private provider credentials and have not been
+verified in this environment.
+R2 uploads/downloads are implemented but require private server credentials
+and a bucket CORS policy; run the integration check below after configuring
+them. Production MySQL and live Resend delivery require deployment credentials.
+
+## Dashboard, calendar, storage, apps, Assistant, and commercial file inventory
+
+| File | Responsibility |
+|---|---|
+| `api.php` | CSRF-protected event, invitation, workspace, notification, resource, and cloud-storage actions; authenticated private downloads. |
+| `cron/storage-cleanup.php` | CLI-only cleanup of expired R2 upload reservations and orphaned uploaded objects. |
+| `cron/billing-trial-expiration.php` | CLI-only daily notification for expired free trials; workspace data is retained. |
+| `composer.json`, `composer.lock` | AWS SDK for PHP for R2 and Stripe PHP SDK for subscriptions, Checkout, and webhook verification. |
+| `lib/billing.php`, `stripe-webhook.php` | Host-only Stripe Checkout/portal, saved catalog prices, plan changes, recurring allowances, application subscriptions, and signed/idempotent webhook processing. |
+| `database/migrations/20270115_000001_commercial_marketplace_billing.php` | Seed membership/add-on prices and extend marketplace metadata, reviews, ads, subscriptions, and webhook tracking. |
+| `lib/storage.php` | R2 configuration, presigned upload/download, quota reservations, drive sequencing, file/folder operations, sharing checks, versions, and safe previews. |
+| `lib/apps.php` | Workspace-scoped app catalog/install permissions, request review, private document CRUD, rich-text sanitization, and workbook validation. |
+| `lib/assistant.php` | Private Assistant conversations/attachments, authorized read-only workspace context, OpenAI-compatible streaming, and workspace-level usage reservations. |
+| `lib/office_exports.php` | Generate DOCX and XLSX Office packages without a runtime ZIP dependency. |
+| `database/migrations/20270112_000001_apps_assistant.php` | Add app metadata, document fields, and Assistant conversations, messages, attachments, and usage tables. |
+| `database/migrations/20270113_000001_r2_appzone_namespaces.php` | Assign R2 prefixes only to optional AppZone marketplace listings; keep default BIZCORE apps unassigned. |
+| `database/migrations/20270114_000001_r2_user_uploads.php` | Add storage-backend metadata for private R2 profile images and event/Assistant attachments while retaining legacy local-file support. |
+| `scripts/provision-r2-namespaces.php` | CLI-only, idempotently provision private user/drive and AppZone marker prefixes in the configured R2 bucket. |
+| `assets/js/apps.js`, `assets/js/spreadsheet-formulas.js`, `assets/js/spreadsheet.js` | App/document autosave, Assistant streaming UI, formula-backed workbook editing, and CSV/XLSX exports. |
+| `tests/spreadsheet-formulas.js` | Node checks for supported workbook formulas, ranges, cycles, and invalid syntax. |
+| `database/migrations/20270111_000001_cloud_storage.php` | Add storage drives/workspace links, reservations, versions, favorites, shares, history, and purchased-storage allowance records. |
+| `tests/r2-integration.php` | Real R2 presigned upload/download round-trip smoke test; requires private R2 credentials. |
+| `cron/calendar-reminders.php` | CLI-only scheduled reminder dispatcher for Hostinger Cron. |
+| `database/migrations/20270110_000001_dashboard_calendar.php` | Add calendars/events/attendees/reminders, files, apps, workspace resources, notification preferences, timezone, and calendar-sharing permission schema. |
+| `lib/calendar.php` | Calendar permissions, event CRUD, recurrence expansion, attendee invitations, and event visibility. |
+| `lib/dashboard.php` | Database-backed dashboard aggregates and workspace-resource persistence. |
+| `lib/notifications.php` | Notification history, unread counts, preferences, and reminder processing. |
+| `lib/workspace.php` | Team invitations, invitation acceptance, workspace membership, and workspace switching. |
+| `lib/email.php` | Private Resend integration and reusable transactional email templates. |
+| `lib/auth.php` | Provision per-user calendar, mandatory application installs, and notification defaults at registration. |
+| `index.php` | Real dashboard data, calendar/notification/resource pages, shared navigation, and event/resource dialogs. |
+| `account.php` | Resend configuration warnings and authenticated team-invitation acceptance page. |
+| `assets/css/app.css` | Responsive dashboard, calendar, notification, and resource styles. |
+| `assets/js/app.js` | New-item dialogs, event dialog controls, and menu interactions. |
+| `tests/run.php` | SQLite tests for migrations, dashboard aggregates, calendar privacy/permissions/recurrence/CRUD, invitations, reminders, notifications, and unconfigured email. |
+| `.env.example`, `.htaccess`, `private/.htaccess` | Document private database, R2, and email configuration and deny direct access to private attachments and legacy local uploads. |
+| `README.md`, `docs/architecture.md` | Phase 2 behavior, deployment, cron, data boundaries, and source inventory. |

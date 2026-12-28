@@ -1,0 +1,299 @@
+# PROMPT 5 — APPZONE, MEMBERSHIPS, STRIPE BILLING & TEAM MANAGEMENT
+
+Continue development of BIZCORE.
+
+Build the complete commercial membership, application marketplace, payment, and team management systems.
+
+Preserve all previous functionality.
+
+## 1. AppZone Marketplace
+
+Create a dedicated AppZone page in the permanent left sidebar.
+
+At the top, display TWO featured application advertising banners side by side.
+
+Banner design:
+- One blue banner.
+- One orange banner.
+
+Each includes:
+- Application image.
+- Application name.
+- Short description.
+- Monthly price.
+- View Details button.
+
+Rotate the featured applications among approved advertisements.
+
+## 2. Marketplace Categories
+
+Create:
+- All Apps.
+- Productivity.
+- Business.
+- Communication.
+- Finance.
+- Utilities.
+- Free Apps.
+- Paid Apps.
+- Popular Apps.
+- Recently Added.
+
+Add:
+- Application search.
+- Category filtering.
+- Free/paid filtering.
+- Popularity sorting.
+- Price sorting.
+- Newest sorting.
+- Ratings and reviews.
+
+## 3. Demo Applications and Pricing
+
+Create these marketplace listings:
+
+| Application | Monthly Price |
+|---|---:|
+| TaskFlow | Free |
+| InvoicePro | $4.99 |
+| ClientHub | $9.99 |
+| CampaignPro | $12.99 |
+| TeamConnect | $14.99 |
+| Analytics360 | $19.99 |
+
+These are example listings, not real developer products.
+
+Each application needs a detail page with:
+- Main image.
+- Application name.
+- Developer.
+- Description.
+- Features.
+- Screenshots.
+- Ratings.
+- Reviews.
+- Monthly price.
+- Subscription terms.
+- Install, Purchase, or Request button.
+
+## 4. Application Permissions
+
+FREE MEMBERS:
+- Install eligible free apps.
+- Cannot purchase paid applications.
+- Receive an upgrade message when attempting to purchase.
+
+HOSTS:
+- Purchase paid applications.
+- Install applications.
+- Manage application subscriptions.
+- Authorize applications for Team Members.
+
+TEAM MEMBERS:
+- View authorized applications.
+- Install authorized free apps where permitted.
+- See REQUEST instead of PURCHASE for paid applications.
+
+## 5. Team Member Application Requests
+
+When a Team Member views a paid application, display REQUEST.
+
+Open a dialog containing:
+- Application image.
+- Application name.
+- Description.
+- Prefilled editable message.
+- Learn More button.
+- Purchase information for the Host.
+
+Generate this message:
+
+Dear [Host First Name],
+
+[Team Member First Name] is requesting for you to take a look at [App Name].
+
+Make the application name a clickable link to its AppZone detail page.
+
+Send the request to the Host's notification center.
+
+The Host request screen must display:
+- Team Member name.
+- Application name.
+- Application image.
+- Description.
+- Monthly price.
+- Request message.
+
+Buttons:
+- Purchase with the monthly price displayed.
+- Learn More.
+
+After successful payment:
+- Record the purchase.
+- Enable the application for the workspace.
+- Notify the requesting Team Member.
+- Update the Host's Apps library.
+
+If rejected, notify the Team Member and preserve request history.
+
+Never charge the Team Member for the Host's purchase.
+
+## 6. Membership Plans
+
+Create database-driven plans with these exact starting prices and allowances:
+
+| Plan | Monthly | Yearly | Assistant | Storage | Seats |
+|---|---:|---:|---:|---:|---:|
+| Free Trial | $0 | N/A | 10 MB | 5 GB | 0 |
+| Starter | $9.99 | $99.99 | 50 MB | 20 GB | 1 |
+| Standard | $19.99 | $199.99 | 100 MB | 50 GB | 3 |
+| Pro | $29.99 | $299.99 | 150 MB | 100 GB | 5 |
+| Executive | $49.99 | $499.99 | 250 MB | 250 GB | 10 |
+| Corporate PRO | $99.99 | $999.99 | 500 MB | 500 GB | 25 |
+
+Additional features:
+
+| Plan | White Label | Support | Paid Apps |
+|---|---|---|---|
+| Free Trial | No | Limited | No |
+| Starter | No | Limited | Yes |
+| Standard | No | 24 hour | Yes |
+| Pro | Yes | 24 hour | Yes |
+| Executive | Yes | 24 hour | Yes |
+| Corporate PRO | Yes | 24 hour | Yes |
+
+Free Trial lasts 30 days.
+
+The Starter seat includes the Host's own seat. Seat allowances represent total occupied workspace seats.
+
+When a trial expires, notify the user and restrict paid features according to policy. Never silently delete user data.
+
+## 7. Membership Add-ons
+
+Additional Team Seats:
+
+| Seats | Monthly | Yearly |
+|---|---:|---:|
+| +5 | $14.99 | $149.90 |
+| +10 | $24.99 | $249.90 |
+| +15 | $34.99 | $349.90 |
+| +25 | $49.99 | $499.90 |
+
+Assistant upgrades:
+
+| Allowance | Monthly | Yearly |
+|---|---:|---:|
+| +10 MB | $1.99 | $19.90 |
+| +25 MB | $3.99 | $39.90 |
+| +50 MB | $6.99 | $69.90 |
+| +100 MB | $12.99 | $129.90 |
+| +250 MB | $29.99 | $299.90 |
+
+Storage upgrades:
+
+| Storage | Monthly | Yearly |
+|---|---:|---:|
+| +10 GB | $1.99 | $19.90 |
+| +25 GB | $3.99 | $39.90 |
+| +50 GB | $6.99 | $69.90 |
+| +100 GB | $12.99 | $129.90 |
+| +250 GB | $29.99 | $299.90 |
+
+Allow multiple add-ons where permitted.
+
+Display current allowance, additional allowance, total allowance, costs, and next billing date.
+
+## 8. Stripe Integration
+
+Connect Stripe using private environment variables:
+
+- STRIPE_SECRET_KEY
+- STRIPE_PUBLISHABLE_KEY
+- STRIPE_WEBHOOK_SECRET
+
+Implement:
+- Recurring subscriptions.
+- Monthly billing.
+- Annual billing.
+- Upgrades.
+- Downgrades.
+- Cancellations.
+- Payment method management.
+- Billing history.
+- Receipts.
+- Failed payment notifications.
+- Application subscriptions.
+- Recurring add-ons.
+
+Use Stripe Checkout or Stripe Billing where appropriate.
+
+Verify webhook signatures.
+
+Use idempotent webhook processing.
+
+Never trust a frontend payment-success redirect to confirm payment.
+
+Do not store card numbers or sensitive payment details.
+
+Support test mode before production activation.
+
+## 9. Team Management
+
+Build a Host-only Team Management area.
+
+Features:
+- Invite Team Member.
+- Pending invitations.
+- Active Team Members.
+- Remove Team Member.
+- Resend invitation.
+- Seat usage.
+- Team permissions.
+
+Invitation process:
+
+1. Host enters email.
+2. Validate available seats.
+3. Send invitation.
+4. Recipient registers or logs in.
+5. Recipient accepts.
+6. Recipient joins the Host workspace.
+
+Implement invitations with secure, expiring tokens.
+
+## 10. Team Permissions
+
+Hosts control access to:
+- Storage.
+- Calendar.
+- Apps.
+- Shared documents.
+- Collaboration features.
+
+Team Members must not access:
+- Host billing.
+- Payment methods.
+- Subscription management.
+- Private files.
+- Administrative settings.
+
+Enforce all permissions server-side.
+
+## 11. Testing
+
+Test:
+- App installation.
+- App purchases.
+- Team requests.
+- Request approval and rejection.
+- Stripe test payments.
+- Webhook verification.
+- Subscription renewals.
+- Add-ons.
+- Seat limits.
+- Invitations.
+- Team permissions.
+- Trial expiration.
+- Payment failures.
+
+Do not activate production billing until Stripe test-mode workflows pass.
