@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/storage.php';
+require_once __DIR__ . '/billing.php';
+
 function bizcore_assistant_config(): array
 {
     $apiKey = trim((string) getenv('AI_API_KEY'));
@@ -97,17 +100,9 @@ function bizcore_assistant_messages(int $userId, int $conversationId): array
 function bizcore_assistant_usage_snapshot(int $userId): array
 {
     $workspaceId = bizcore_assistant_workspace($userId);
-    $statement = bizcore_database()->prepare('SELECT plan FROM workspaces WHERE id = ?');
-    $statement->execute([$workspaceId]);
-    $plan = (string) $statement->fetchColumn();
-    $allowanceMegabytes = [
-        'free_trial' => 10,
-        'starter' => 50,
-        'standard' => 100,
-        'pro' => 150,
-        'executive' => 250,
-        'corporate_pro' => 500,
-    ][$plan] ?? 10;
+    $billing = bizcore_billing_snapshot($workspaceId);
+    $plan = (string) $billing['plan_key'];
+    $allowanceMegabytes = $billing['trial_expired'] ? 0 : (int) $billing['assistant_total_mb'];
     $unitBytes = max(1, min(10_485_760, (int) (getenv('AI_USAGE_UNIT_BYTES') ?: 1_048_576)));
     $allowanceBytes = $allowanceMegabytes * $unitBytes;
     $periodStart = gmdate('Y-m-01');
@@ -208,10 +203,6 @@ function bizcore_assistant_store_attachments(int $userId, int $messageId, array 
     if ($count > 4) {
         throw new InvalidArgumentException('Attach no more than four files to a message.');
     }
-    $directory = dirname(__DIR__) . '/private/assistant-attachments';
-    if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
-        throw new RuntimeException('Private attachment storage is unavailable.');
-    }
     $attachments = [];
     try {
         for ($index = 0; $index < $count; $index++) {
@@ -234,17 +225,17 @@ function bizcore_assistant_store_attachments(int $userId, int $messageId, array 
             }
             $originalName = mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]/u', '', basename((string) $uploads['name'][$index])) ?: ''), 0, 255);
             $storedName = bin2hex(random_bytes(16));
-            $destination = $directory . '/' . $storedName;
-            if (!move_uploaded_file($temporaryPath, $destination)) {
-                throw new RuntimeException('A private attachment could not be stored.');
-            }
+            $relativePath = 'assistant-attachments/' . $storedName;
+            bizcore_storage_store_user_asset($userId, $relativePath, $contents, $mime);
             $attachments[] = [
                 'stored_name' => $storedName,
                 'original_name' => $originalName ?: 'attachment.txt',
                 'mime_type' => $mime,
                 'size_bytes' => $size,
                 'extracted_text' => mb_convert_encoding($contents, 'UTF-8', 'UTF-8'),
-                'path' => $destination,
+                'relative_path' => $relativePath,
+                'storage_backend' => 'r2',
+                'user_id' => $userId,
             ];
         }
     } catch (Throwable $exception) {
@@ -537,8 +528,8 @@ function bizcore_assistant_send(
         foreach ($attachments as $attachment) {
             $database->prepare(
                 'INSERT INTO assistant_attachments
-                    (message_id, user_id, stored_name, original_name, mime_type, size_bytes, extracted_text, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                    (message_id, user_id, stored_name, original_name, mime_type, size_bytes, extracted_text, storage_backend, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, "r2", ?)'
             )->execute([
                 $messageId,
                 $userId,
@@ -612,6 +603,17 @@ function bizcore_assistant_send(
 function bizcore_assistant_release_attachments(array $attachments): void
 {
     foreach ($attachments as $attachment) {
+        if (($attachment['storage_backend'] ?? '') === 'r2') {
+            try {
+                bizcore_storage_delete_user_asset(
+                    (int) $attachment['user_id'],
+                    (string) $attachment['relative_path']
+                );
+            } catch (Throwable $exception) {
+                error_log('BIZCORE could not clean up an unregistered R2 assistant attachment.');
+            }
+            continue;
+        }
         $path = (string) ($attachment['path'] ?? '');
         if ($path !== '' && is_file($path) && !unlink($path)) {
             error_log('BIZCORE could not clean up an unregistered assistant attachment.');
@@ -650,13 +652,24 @@ function bizcore_assistant_delete_conversation(int $userId, int $conversationId)
 {
     bizcore_assistant_conversation($userId, $conversationId);
     $attachments = bizcore_database()->prepare(
-        'SELECT a.stored_name FROM assistant_attachments a
+        'SELECT a.stored_name, a.storage_backend FROM assistant_attachments a
          JOIN assistant_messages m ON m.id = a.message_id
          WHERE m.conversation_id = ? AND a.user_id = ?'
     );
     $attachments->execute([$conversationId, $userId]);
-    foreach ($attachments->fetchAll(PDO::FETCH_COLUMN) as $storedName) {
-        $path = dirname(__DIR__) . '/private/assistant-attachments/' . basename((string) $storedName);
+    foreach ($attachments->fetchAll(PDO::FETCH_ASSOC) as $attachment) {
+        if (($attachment['storage_backend'] ?? 'local') === 'r2') {
+            try {
+                bizcore_storage_delete_user_asset(
+                    $userId,
+                    'assistant-attachments/' . (string) $attachment['stored_name']
+                );
+            } catch (Throwable $exception) {
+                error_log('BIZCORE could not remove a private R2 assistant attachment.');
+            }
+            continue;
+        }
+        $path = dirname(__DIR__) . '/private/assistant-attachments/' . basename((string) $attachment['stored_name']);
         if (is_file($path) && !unlink($path)) {
             error_log('BIZCORE could not remove a private assistant attachment.');
         }
@@ -668,7 +681,7 @@ function bizcore_assistant_delete_conversation(int $userId, int $conversationId)
 function bizcore_assistant_attachment_path(int $userId, int $attachmentId): array
 {
     $statement = bizcore_database()->prepare(
-        'SELECT a.stored_name, a.original_name, a.mime_type, a.size_bytes
+        'SELECT a.stored_name, a.original_name, a.mime_type, a.size_bytes, a.storage_backend
          FROM assistant_attachments a
          JOIN assistant_messages m ON m.id = a.message_id
          JOIN assistant_conversations c ON c.id = m.conversation_id
@@ -679,9 +692,13 @@ function bizcore_assistant_attachment_path(int $userId, int $attachmentId): arra
     if (!$attachment) {
         throw new RuntimeException('That attachment is unavailable.');
     }
-    $path = dirname(__DIR__) . '/private/assistant-attachments/' . basename((string) $attachment['stored_name']);
-    if (!is_file($path) || !is_readable($path)) {
-        throw new RuntimeException('That attachment is no longer available.');
+    if (($attachment['storage_backend'] ?? 'local') === 'r2') {
+        $path = 'assistant-attachments/' . (string) $attachment['stored_name'];
+    } else {
+        $path = dirname(__DIR__) . '/private/assistant-attachments/' . basename((string) $attachment['stored_name']);
+        if (!is_file($path) || !is_readable($path)) {
+            throw new RuntimeException('That attachment is no longer available.');
+        }
     }
     return [$attachment, $path];
 }

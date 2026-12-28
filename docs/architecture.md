@@ -40,8 +40,11 @@ direct HTTP access to those paths.
 | Automated checks | `tests/` | Isolated SQLite integration and unit tests |
 | Protected state-changing actions | `api.php` | CSRF-protected event, invitation, notification, workspace-resource, and file-upload actions |
 | Scheduled reminders | `cron/calendar-reminders.php` | CLI-only reminder dispatch for Hostinger Cron |
+| Trial lifecycle | `cron/billing-trial-expiration.php` | CLI-only once-per-workspace trial-expiration notifications without deleting data |
 | Cloud storage | `lib/storage.php` | R2 client, presigned transfers, quotas, drive/file hierarchy, and sharing authorization |
+| R2 namespaces | `scripts/provision-r2-namespaces.php` | CLI provisioning for user/drive/private-upload prefixes and AppZone-only app asset prefixes |
 | Applications and documents | `lib/apps.php` | Workspace app permissions, installation requests, private documents, note metadata, and rich-text/workbook validation |
+| Marketplace and billing | `lib/billing.php`, `stripe-webhook.php` | Host-only Stripe Checkout, saved recurring catalog prices, plan changes, app subscriptions, webhook verification/idempotency, and allowance snapshots |
 | AI Assistant | `lib/assistant.php` | User-scoped conversations/attachments, authorized read-only workspace context, real provider requests, streaming, and quota accounting |
 | Office exports | `lib/office_exports.php` | Create DOCX/XLSX packages using the PHP zlib extension without requiring ZipArchive |
 | Future services | `lib/services/` | Payment, queue, and additional provider integrations |
@@ -169,6 +172,7 @@ the local environment.
 | `lib/migrations.php` | Track and execute additive migrations. |
 | `lib/notifications.php` | Persist user notifications, preferences, read state, and calendar reminders. |
 | `lib/storage.php` | Configure R2, sign uploads/downloads, reserve quota, sequence drives, authorize file operations/shares, and create safe previews. |
+| `scripts/provision-r2-namespaces.php` | Create private `.keep` objects for current user/drive/upload roots and active AppZone apps in R2. |
 | `lib/apps.php` | Enforce workspace app access and Host review, persist private user-owned documents, sanitize HTML, and validate workbook JSON. |
 | `lib/assistant.php` | Handle real server-side provider requests, SSE streaming, private conversation/attachment access, read-only context, and per-workspace quota accounting. |
 | `lib/office_exports.php` | Package Wordbase and spreadsheet exports as DOCX/XLSX Office files. |
@@ -181,6 +185,8 @@ the local environment.
 | `database/migrations/20270110_000001_dashboard_calendar.php` | Add dashboard, calendar, file, app, workspace-resource, notification-preference, timezone, and calendar-permission schema. |
 | `database/migrations/20270111_000001_cloud_storage.php` | Add drive/workspace links, upload reservations, file versions, favorites, shares, history, and storage add-on records. |
 | `database/migrations/20270112_000001_apps_assistant.php` | Add app catalog metadata, document capabilities, private Assistant records, and usage tracking. |
+| `database/migrations/20270113_000001_r2_appzone_namespaces.php` | Give only optional AppZone marketplace apps an R2 prefix; default BIZCORE apps retain no app namespace. |
+| `database/migrations/20270114_000001_r2_user_uploads.php` | Track R2 storage for private profile images, calendar attachments, and Assistant attachments; legacy local files remain supported. |
 | `assets/js/apps.js`, `assets/js/spreadsheet-formulas.js`, `assets/js/spreadsheet.js` | Control app/editor/chat interactions and editable workbook formulas, sheets, sorting, filtering, and export. |
 | `tests/run.php` | Add isolated SQLite tests for migrations, identity, dashboard/storage quotas, calendar permissions, notifications, application requests, private documents, Assistant isolation/metering, and export generation. |
 | `tests/r2-integration.php` | Verify a real presigned R2 upload/download round-trip and remove its temporary object. |

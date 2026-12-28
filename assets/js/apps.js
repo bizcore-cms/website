@@ -52,6 +52,126 @@
             return;
         }
 
+        const requestOpen = event.target.closest('[data-app-request-open]');
+        if (requestOpen) {
+            const dialog = document.querySelector('#app-request-dialog');
+            if (!dialog) return;
+            dialog.querySelector('[name="app_key"]').value = requestOpen.dataset.appKey;
+            dialog.querySelector('[name="request_message"]').value = requestOpen.dataset.requestMessage || '';
+            dialog.querySelector('[data-request-app-name]').textContent = requestOpen.dataset.appName || 'Request an app';
+            dialog.querySelector('[data-request-app-description]').textContent = requestOpen.dataset.appDescription || '';
+            const icon = dialog.querySelector('[data-request-app-icon]');
+            icon.textContent = (requestOpen.dataset.appName || '?').slice(0, 1).toUpperCase();
+            icon.className = `app-icon ${requestOpen.dataset.appIcon || ''}`;
+            const learnMore = dialog.querySelector('[data-request-learn-more]');
+            learnMore.href = `?view=appzone&app=${encodeURIComponent(requestOpen.dataset.appKey || '')}`;
+            if (typeof dialog.showModal === 'function') dialog.showModal();
+            else dialog.setAttribute('open', '');
+            return;
+        }
+
+        const checkout = event.target.closest('[data-billing-checkout]');
+        if (checkout) {
+            checkout.disabled = true;
+            try {
+                const result = await request('billing-checkout', {
+                    purchase_type: checkout.dataset.purchaseType,
+                    item_key: checkout.dataset.itemKey,
+                    interval: checkout.dataset.interval || 'month',
+                    request_id: checkout.dataset.requestId || ''
+                });
+                if (!result.checkout_url) throw new Error('Stripe did not return a checkout URL.');
+                window.location.assign(result.checkout_url);
+            } catch (error) {
+                toast(error.message);
+                checkout.disabled = false;
+            }
+            return;
+        }
+
+        const planChange = event.target.closest('[data-billing-change-plan]');
+        if (planChange) {
+            const interval = planChange.dataset.interval || 'month';
+            const period = interval === 'year' ? 'annual' : 'monthly';
+            if (!window.confirm(`Change this workspace to the selected plan with ${period} billing? Stripe will apply prorated charges or credits.`)) return;
+            planChange.disabled = true;
+            try {
+                await request('billing-plan-change', {
+                    plan_key: planChange.dataset.itemKey,
+                    interval
+                });
+                toast('Membership plan updated.');
+                window.location.reload();
+            } catch (error) {
+                toast(error.message);
+                planChange.disabled = false;
+            }
+            return;
+        }
+
+        const billingPortal = event.target.closest('[data-billing-portal]');
+        if (billingPortal) {
+            billingPortal.disabled = true;
+            try {
+                const result = await request('billing-portal');
+                if (!result.portal_url) throw new Error('Stripe did not return a billing portal URL.');
+                window.location.assign(result.portal_url);
+            } catch (error) {
+                toast(error.message);
+                billingPortal.disabled = false;
+            }
+            return;
+        }
+
+        const cancelSubscription = event.target.closest('[data-billing-cancel]');
+        if (cancelSubscription) {
+            if (!window.confirm('Cancel renewal for this subscription at the end of the current billing period?')) return;
+            try {
+                await request('billing-cancel', { subscription_id: cancelSubscription.dataset.billingCancel });
+                toast('Cancellation requested. Stripe will confirm the effective date.');
+                window.location.reload();
+            } catch (error) {
+                toast(error.message);
+            }
+            return;
+        }
+
+        const cancelAppSubscription = event.target.closest('[data-billing-app-cancel]');
+        if (cancelAppSubscription) {
+            if (!window.confirm('Cancel this application subscription at the end of its current billing period?')) return;
+            try {
+                await request('billing-app-cancel', { subscription_id: cancelAppSubscription.dataset.billingAppCancel });
+                toast('Cancellation requested. Stripe will confirm the effective date.');
+                window.location.reload();
+            } catch (error) {
+                toast(error.message);
+            }
+            return;
+        }
+
+        const removeMember = event.target.closest('[data-team-member-remove]');
+        if (removeMember) {
+            if (!window.confirm('Remove this Team Member from the workspace? Their personal account and files will remain.')) return;
+            try {
+                await request('team-member-remove', { member_id: removeMember.dataset.teamMemberRemove });
+                window.location.reload();
+            } catch (error) {
+                toast(error.message);
+            }
+            return;
+        }
+
+        const cancelInvitation = event.target.closest('[data-team-invitation-cancel]');
+        if (cancelInvitation) {
+            try {
+                await request('team-invitation-cancel', { invitation_id: cancelInvitation.dataset.teamInvitationCancel });
+                window.location.reload();
+            } catch (error) {
+                toast(error.message);
+            }
+            return;
+        }
+
         const uninstall = event.target.closest('[data-app-uninstall]');
         if (uninstall) {
             if (!window.confirm('Uninstall this application from the active workspace?')) return;
@@ -236,6 +356,80 @@
                 toast(error.message);
             }
         }
+    });
+
+    document.querySelector('[data-app-request-form]')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const submit = form.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        try {
+            await request('apps-request', Object.fromEntries(new FormData(form)));
+            document.querySelector('#app-request-dialog')?.close();
+            toast('Your Host received the application request.');
+        } catch (error) {
+            toast(error.message);
+        } finally {
+            submit.disabled = false;
+        }
+    });
+
+    document.querySelectorAll('[data-team-permissions-form]').forEach((form) => {
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const submit = form.querySelector('button[type="submit"]');
+            const payload = new URLSearchParams({
+                action: 'team-member-permissions',
+                csrf_token: csrf,
+                member_id: form.querySelector('[name="member_id"]').value
+            });
+            form.querySelectorAll('input[type="checkbox"]:checked').forEach((input) => payload.append(input.name, input.value));
+            submit.disabled = true;
+            try {
+                const response = await fetch('api.php', { method: 'POST', body: payload });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Could not save Team Member permissions.');
+                toast('Team Member permissions saved.');
+            } catch (error) {
+                toast(error.message);
+            } finally {
+                submit.disabled = false;
+            }
+        });
+    });
+
+    document.querySelectorAll('[data-marketplace-review-form]').forEach((form) => {
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const submit = form.querySelector('button[type="submit"]');
+            submit.disabled = true;
+            try {
+                await request('apps-review-save', Object.fromEntries(new FormData(form)));
+                toast('Your review was saved.');
+                window.location.reload();
+            } catch (error) {
+                toast(error.message);
+            } finally {
+                submit.disabled = false;
+            }
+        });
+    });
+
+    const billingInterval = document.querySelector('#billing-interval');
+    billingInterval?.addEventListener('change', () => {
+        const annual = billingInterval.value === 'year';
+        document.querySelectorAll('[data-month-price]').forEach((item) => { item.hidden = annual; });
+        document.querySelectorAll('[data-year-price]').forEach((item) => { item.hidden = !annual; });
+        document.querySelectorAll('[data-billing-checkout], [data-billing-change-plan]').forEach((button) => {
+            if (button.dataset.purchaseType === 'app') return;
+            button.dataset.interval = annual ? 'year' : 'month';
+            if (button.dataset.isCurrentPlan === 'true') {
+                button.disabled = button.dataset.interval === button.dataset.currentInterval;
+                button.textContent = button.disabled ? 'Current plan' : 'Change billing';
+            } else if (button.dataset.monthLabel) {
+                button.textContent = annual ? button.dataset.yearLabel : button.dataset.monthLabel;
+            }
+        });
     });
 
     const appCards = [...document.querySelectorAll('[data-app-card]')];

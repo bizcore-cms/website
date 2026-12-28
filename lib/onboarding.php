@@ -84,12 +84,22 @@ function bizcore_store_onboarding_draft(array $user, array $values, int $highest
     ];
 }
 
-function bizcore_save_onboarding_profile(array $user, array $values, ?string $profileImageFilename): void
+function bizcore_save_onboarding_profile(
+    array $user,
+    array $values,
+    ?string $profileImageFilename,
+    string $profileImageBackend = 'local',
+    int $profileImageSize = 0
+): void
 {
     $userId = (int) $user['id'];
     $workspaceId = (int) ($user['active_workspace_id'] ?? 0);
     if ($userId < 1 || $workspaceId < 1) {
         throw new RuntimeException('A registered workspace is required to save onboarding details.');
+    }
+    if (!in_array($profileImageBackend, ['local', 'r2'], true) || $profileImageSize < 0
+        || ($profileImageFilename === null && $profileImageSize !== 0)) {
+        throw new InvalidArgumentException('The profile image storage details are invalid.');
     }
 
     $database = bizcore_database();
@@ -119,7 +129,8 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
                 'UPDATE profiles
                  SET company_name = ?, company_address = ?, company_phone = ?, company_email = ?,
                      company_website = ?, social_media = ?, personal_email = ?, mobile_phone = ?,
-                     profile_image_filename = ?, completed_at = ?, updated_at = ?
+                      profile_image_filename = ?, profile_image_storage_backend = ?, profile_image_size = ?,
+                      completed_at = ?, updated_at = ?
                  WHERE user_id = ?'
             )->execute([
                 trim((string) $values['company_name']),
@@ -131,6 +142,8 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
                 strtolower(trim((string) $values['personal_email'])),
                 $optionalValue('mobile_phone'),
                 $profileImageFilename,
+                $profileImageBackend,
+                $profileImageSize,
                 $now,
                 $now,
                 $userId,
@@ -140,8 +153,9 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
                 'INSERT INTO profiles
                     (user_id, company_name, company_address, company_phone, company_email,
                      company_website, social_media, personal_email, mobile_phone,
-                     profile_image_filename, completed_at, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                     profile_image_filename, profile_image_storage_backend, profile_image_size,
+                     completed_at, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
                 $userId,
                 trim((string) $values['company_name']),
@@ -153,6 +167,8 @@ function bizcore_save_onboarding_profile(array $user, array $values, ?string $pr
                 strtolower(trim((string) $values['personal_email'])),
                 $optionalValue('mobile_phone'),
                 $profileImageFilename,
+                $profileImageBackend,
+                $profileImageSize,
                 $now,
                 $now,
                 $now,

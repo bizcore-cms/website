@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/authorization.php';
 require_once __DIR__ . '/notifications.php';
+require_once __DIR__ . '/storage.php';
+require_once __DIR__ . '/workspace.php';
 
 function bizcore_calendar_timezone(int $userId): string
 {
@@ -20,6 +22,12 @@ function bizcore_calendar_timezone(int $userId): string
 
 function bizcore_calendar_list(int $userId): array
 {
+    $workspaceStatement = bizcore_database()->prepare('SELECT active_workspace_id FROM users WHERE id = ?');
+    $workspaceStatement->execute([$userId]);
+    $workspaceId = (int) $workspaceStatement->fetchColumn();
+    if ($workspaceId > 0 && !bizcore_workspace_feature_allowed($userId, $workspaceId, 'calendar')) {
+        return [];
+    }
     $statement = bizcore_database()->prepare(
         'SELECT c.*, cp.permission
          FROM calendars c
@@ -140,6 +148,14 @@ function bizcore_calendar_set_member_permission(int $actorId, int $calendarId, i
 
 function bizcore_calendar_event_visible(int $userId, int $eventId): bool
 {
+    $workspaceStatement = bizcore_database()->prepare(
+        'SELECT c.workspace_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE e.id = ?'
+    );
+    $workspaceStatement->execute([$eventId]);
+    $workspaceId = (int) $workspaceStatement->fetchColumn();
+    if ($workspaceId < 1 || !bizcore_workspace_feature_allowed($userId, $workspaceId, 'calendar')) {
+        return false;
+    }
     $statement = bizcore_database()->prepare(
         'SELECT 1
          FROM calendar_events e
@@ -171,6 +187,12 @@ function bizcore_calendar_event_visible(int $userId, int $eventId): bool
 
 function bizcore_calendar_events(int $userId, string $rangeStartUtc, string $rangeEndUtc, ?int $calendarId = null): array
 {
+    $workspaceStatement = bizcore_database()->prepare('SELECT active_workspace_id FROM users WHERE id = ?');
+    $workspaceStatement->execute([$userId]);
+    $workspaceId = (int) $workspaceStatement->fetchColumn();
+    if ($workspaceId > 0 && !bizcore_workspace_feature_allowed($userId, $workspaceId, 'calendar')) {
+        return [];
+    }
     $sql = 'SELECT e.*, c.name AS calendar_name, c.calendar_type, c.owner_user_id, cp.permission
             FROM calendar_events e
             JOIN calendars c ON c.id = e.calendar_id
@@ -439,7 +461,25 @@ function bizcore_delete_calendar_event(int $userId, int $eventId): void
         || ($event['visibility'] === 'private' && (int) $event['created_by'] !== $userId)) {
         throw new RuntimeException('You do not have permission to delete this event.');
     }
+    $attachmentsStatement = bizcore_database()->prepare(
+        'SELECT uploaded_by, stored_name, storage_backend FROM event_attachments WHERE event_id = ?'
+    );
+    $attachmentsStatement->execute([$eventId]);
+    $attachments = $attachmentsStatement->fetchAll(PDO::FETCH_ASSOC);
     bizcore_database()->prepare('DELETE FROM calendar_events WHERE id = ?')->execute([$eventId]);
+    foreach ($attachments as $attachment) {
+        if (($attachment['storage_backend'] ?? 'local') !== 'r2') {
+            continue;
+        }
+        try {
+            bizcore_storage_delete_user_asset(
+                (int) $attachment['uploaded_by'],
+                'calendar-events/' . $eventId . '/' . $attachment['stored_name']
+            );
+        } catch (Throwable $exception) {
+            error_log('BIZCORE event attachment R2 cleanup failed: ' . $exception->getMessage());
+        }
+    }
     $attachmentPath = dirname(__DIR__) . '/private/event-attachments';
     if (is_dir($attachmentPath)) {
         $files = glob($attachmentPath . '/' . $eventId . '-*');

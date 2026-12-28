@@ -21,6 +21,9 @@ putenv('AI_API_KEY=');
 putenv('AI_API_BASE_URL=');
 putenv('AI_MODEL=');
 putenv('AI_USAGE_UNIT_BYTES=');
+putenv('STRIPE_SECRET_KEY=');
+putenv('STRIPE_PUBLISHABLE_KEY=');
+putenv('STRIPE_WEBHOOK_SECRET=');
 
 require_once dirname(__DIR__) . '/lib/auth.php';
 require_once dirname(__DIR__) . '/lib/onboarding.php';
@@ -72,6 +75,8 @@ foreach ([
     'calendars', 'calendar_events', 'calendar_permissions', 'event_attendees',
     'event_reminders', 'event_attachments', 'files', 'folders', 'applications',
     'application_installations', 'application_requests', 'notification_preferences',
+    'application_subscriptions', 'application_reviews', 'application_advertisements',
+    'stripe_webhook_events', 'billing_trial_notices', 'workspace_billing_profiles',
     'workspace_projects', 'workspace_documents', 'workspace_messages',
     'storage_upload_reservations', 'storage_file_versions', 'storage_favorites',
     'storage_shares', 'storage_share_history', 'workspace_storage_addons',
@@ -85,6 +90,51 @@ bizcore_run_migrations($database);
 $assert(
     (int) $database->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() === $migrationCountBefore,
     'Migrations should be safe to run more than once.'
+);
+$planRows = $database->query('SELECT plan_key, monthly_price_minor, yearly_price_minor, assistant_allowance_mb, storage_limit_gb, seat_limit, white_label, support_level, paid_apps, trial_days FROM plans')->fetchAll(PDO::FETCH_UNIQUE);
+$expectedPlans = [
+    'free_trial' => [0, null, 10, 5, 0, 0, 'limited', 0, 30],
+    'starter' => [999, 9999, 50, 20, 1, 0, 'limited', 1, 0],
+    'standard' => [1999, 19999, 100, 50, 3, 0, '24_hour', 1, 0],
+    'pro' => [2999, 29999, 150, 100, 5, 1, '24_hour', 1, 0],
+    'executive' => [4999, 49999, 250, 250, 10, 1, '24_hour', 1, 0],
+    'corporate_pro' => [9999, 99999, 500, 500, 25, 1, '24_hour', 1, 0],
+];
+foreach ($expectedPlans as $key => $expected) {
+    $actual = $planRows[$key] ?? [];
+    $assert(
+        $actual !== [] && array_values($actual) === $expected,
+        'The ' . $key . ' membership plan must use the specified price and allowances.'
+    );
+}
+$expectedAddonPrices = [
+    'seats_5' => [5, 1499, 14990],
+    'seats_10' => [10, 2499, 24990],
+    'seats_15' => [15, 3499, 34990],
+    'seats_25' => [25, 4999, 49990],
+    'assistant_10mb' => [10, 199, 1990],
+    'assistant_25mb' => [25, 399, 3990],
+    'assistant_50mb' => [50, 699, 6990],
+    'assistant_100mb' => [100, 1299, 12990],
+    'assistant_250mb' => [250, 2999, 29990],
+    'storage_10gb' => [10, 199, 1990],
+    'storage_25gb' => [25, 399, 3990],
+    'storage_50gb' => [50, 699, 6990],
+    'storage_100gb' => [100, 1299, 12990],
+    'storage_250gb' => [250, 2999, 29990],
+];
+$addonRows = $database->query('SELECT addon_key, allowance_amount, monthly_price_minor, yearly_price_minor FROM addons')->fetchAll(PDO::FETCH_UNIQUE);
+foreach ($expectedAddonPrices as $key => $expected) {
+    $actual = $addonRows[$key] ?? [];
+    $assert($actual !== [] && array_values($actual) === $expected, 'The ' . $key . ' add-on must use the specified price and allowance.');
+}
+$demoPrices = $database->query('SELECT app_key, price_minor FROM applications WHERE app_key IN ("taskflow", "invoicepro", "clienthub", "campaignpro", "teamconnect", "analytics360")')->fetchAll(PDO::FETCH_KEY_PAIR);
+$expectedDemoPrices = ['taskflow' => 0, 'invoicepro' => 499, 'clienthub' => 999, 'campaignpro' => 1299, 'teamconnect' => 1499, 'analytics360' => 1999];
+ksort($demoPrices);
+ksort($expectedDemoPrices);
+$assert(
+    $demoPrices === $expectedDemoPrices,
+    'The six AppZone demo applications must use the requested monthly prices.'
 );
 
 $first = bizcore_register_user('Alex', 'Host', 'alex@example.test', 'correct-horse-1');
@@ -148,7 +198,6 @@ $assert(
     !bizcore_user_has_permission((int) $second['id'], 'team.invite', $workspaceId),
     'A Team Member must not invite members to the Host workspace.'
 );
-
 // The dashboard/calendar integration checks use a verified Host and one active Team Member.
 $secondUserId = (int) $second['id'];
 $database->prepare('DELETE FROM workspace_members WHERE user_id = ?')->execute([$secondUserId]);
@@ -157,6 +206,20 @@ $database->prepare(
      VALUES (?, ?, "team_member", "{}", ?, ?)'
 )->execute([$workspaceId, $secondUserId, gmdate('Y-m-d H:i:s'), gmdate('Y-m-d H:i:s')]);
 $database->prepare('UPDATE users SET active_workspace_id = ? WHERE id = ?')->execute([$workspaceId, $secondUserId]);
+$allFeatures = ['storage' => true, 'calendar' => true, 'apps' => true, 'documents' => true, 'collaboration' => true];
+bizcore_workspace_update_member_permissions((int) $first['id'], $secondUserId, [
+    'storage' => false, 'calendar' => true, 'apps' => true, 'documents' => true, 'collaboration' => true,
+]);
+$assert(
+    !bizcore_workspace_feature_allowed($secondUserId, $workspaceId, 'storage')
+        && bizcore_workspace_feature_allowed($secondUserId, $workspaceId, 'calendar'),
+    'A Host may revoke one workspace feature without revoking unrelated features.'
+);
+$expectRuntimeMessage(
+    static fn() => bizcore_create_workspace_resource($secondUserId, 'folder', ['name' => 'Blocked folder']),
+    'disabled'
+);
+bizcore_workspace_update_member_permissions((int) $first['id'], $secondUserId, $allFeatures);
 $sharedCalendarId = bizcore_calendar_create_shared((int) $first['id'], 'Project Team', 'view');
 $assert(
     bizcore_calendar_can_edit((int) $first['id'], $sharedCalendarId)
@@ -308,44 +371,98 @@ $expectRuntimeMessage(
     static fn() => bizcore_storage_prepare_upload((int) $first['id'], $thirdDriveId, null, 'test.txt', 10),
     'Cloudflare R2 is not configured'
 );
+$expectRuntimeMessage(
+    static fn() => bizcore_storage_store_user_asset((int) $first['id'], 'profile-images/image.jpg', 'image', 'image/jpeg'),
+    'Cloudflare R2 is not configured'
+);
 $assert($dashboardData['event_count'] >= 1 && $dashboardData['is_host'], 'Dashboard events and Host status should come from workspace data and permissions.');
 $assert($dashboardData['app_count'] === 4, 'Dashboard installed application count should use application installation rows.');
 
+$assert(
+    bizcore_r2_user_prefix((string) $first['username']) === 'users/' . $first['username'] . '/'
+        && bizcore_r2_user_asset_key((int) $first['id'], 'assistant-attachments/0123456789abcdef') ===
+            'users/' . $first['username'] . '/assistant-attachments/0123456789abcdef'
+        && str_starts_with(
+            bizcore_storage_new_object_key(bizcore_storage_drive((int) $first['id'], (int) $firstDrive['id']), null, 'txt'),
+            'users/' . $first['username'] . '/drives/'
+        ),
+    'User file and drive namespaces should always be rooted under users/ in R2.'
+);
 $applicationCatalog = bizcore_apps_catalog((int) $first['id']);
 $assert(count($applicationCatalog) === 10, 'The application catalog should include the mandatory tools and six demo apps.');
+$marketplacePrefix = $database->prepare('SELECT r2_prefix FROM applications WHERE app_key = ?');
+$marketplacePrefix->execute(['wordbase']);
+$defaultAppPrefix = $marketplacePrefix->fetchColumn();
+$marketplacePrefix->execute(['taskflow']);
+$marketplaceAppPrefix = $marketplacePrefix->fetchColumn();
+$assert(
+    $defaultAppPrefix === null
+        && $marketplaceAppPrefix === 'apps/taskflow/'
+        && bizcore_storage_marketplace_app_prefix('taskflow') === 'apps/taskflow/'
+        && bizcore_storage_marketplace_app_key('taskflow', 'releases/v1.0.0/package.zip')
+            === 'apps/taskflow/releases/v1.0.0/package.zip',
+    'Only AppZone marketplace listings should receive apps/ R2 namespaces and asset keys.'
+);
+$expectRuntimeMessage(
+    static fn() => bizcore_storage_marketplace_app_prefix('wordbase'),
+    'Only active AppZone marketplace'
+);
+try {
+    bizcore_storage_marketplace_app_key('taskflow', '../outside.zip');
+    $assert(false, 'AppZone asset paths must not escape their apps/ namespace.');
+} catch (InvalidArgumentException $exception) {
+    $assert(str_contains($exception->getMessage(), 'safe file and folder names'), 'Unsafe marketplace asset paths should fail validation.');
+}
 $expectRuntimeMessage(
     static fn() => bizcore_apps_uninstall((int) $first['id'], 'notes'),
     'Mandatory BIZCORE applications cannot be uninstalled'
 );
 $assert(
-    bizcore_apps_install($secondUserId, 'taskflow') === 'requested',
-    'Team Members should request an optional application instead of installing it directly.'
+    bizcore_apps_install($secondUserId, 'taskflow') === 'installed',
+    'Team Members may install eligible free AppZone applications.'
+);
+$assert(
+    bizcore_apps_install($secondUserId, 'invoicepro') === 'requested',
+    'Team Members should request paid applications instead of being charged.'
 );
 $hostApplicationNotice = $database->prepare(
-    'SELECT COUNT(*) FROM notifications WHERE user_id = ? AND title = "Application request"'
+    'SELECT COUNT(*) FROM notifications WHERE user_id = ? AND title = "Application purchase request"'
 );
 $hostApplicationNotice->execute([(int) $first['id']]);
 $assert((int) $hostApplicationNotice->fetchColumn() === 1, 'Hosts should be notified when a Team Member requests an application.');
 $assert(count(bizcore_apps_pending_requests((int) $first['id'])) === 1, 'Hosts should see Team Member application requests.');
-$taskRequest = bizcore_apps_pending_requests((int) $first['id'])[0];
-bizcore_apps_review_request((int) $first['id'], (int) $taskRequest['id'], 'approve');
+$paidRequest = bizcore_apps_pending_requests((int) $first['id'])[0];
+$expectRuntimeMessage(
+    static fn() => bizcore_apps_review_request((int) $first['id'], (int) $paidRequest['id'], 'approve'),
+    'Stripe confirms'
+);
+$assert(
+    bizcore_apps_pending_requests((int) $first['id'])[0]['request_message'] === 'Dear Alex,'
+        . "\n\nTaylor Member is requesting for you to take a look at InvoicePro.",
+    'The paid app request should address the Host by first name and identify the requester and listing.'
+);
+bizcore_apps_review_request((int) $first['id'], (int) $paidRequest['id'], 'reject');
 $memberApplicationNotice = $database->prepare(
-    'SELECT COUNT(*) FROM notifications WHERE user_id = ? AND title = "Application approved"'
+    'SELECT COUNT(*) FROM notifications WHERE user_id = ? AND title = "Application request declined"'
 );
 $memberApplicationNotice->execute([$secondUserId]);
-$assert((int) $memberApplicationNotice->fetchColumn() === 1, 'Team Members should be notified of an application decision.');
+$assert((int) $memberApplicationNotice->fetchColumn() === 1, 'Team Members should be notified when a paid app request is rejected.');
 $expectRuntimeMessage(
-    static fn() => bizcore_apps_review_request((int) $first['id'], (int) $taskRequest['id'], 'reject'),
+    static fn() => bizcore_apps_review_request((int) $first['id'], (int) $paidRequest['id'], 'reject'),
     'no longer pending'
 );
 $assert(
     bizcore_apps_require_installed($secondUserId, 'taskflow')['app_key'] === 'taskflow',
-    'An approved workspace app request should install the app for the workspace.'
+    'A free app installed by a Team Member should be available in the active workspace.'
 );
-$assert(bizcore_apps_install((int) $first['id'], 'invoicepro') === 'installed', 'Hosts should be able to install optional applications.');
-bizcore_apps_uninstall((int) $first['id'], 'invoicepro');
+$expectRuntimeMessage(
+    static fn() => bizcore_apps_install((int) $first['id'], 'invoicepro'),
+    'must be purchased'
+);
+$assert(bizcore_apps_install((int) $first['id'], 'taskflow') === 'installed', 'Hosts should be able to install eligible free applications.');
+bizcore_apps_uninstall((int) $first['id'], 'taskflow');
 $assert(
-    !in_array('invoicepro', array_column(bizcore_apps_catalog((int) $first['id']), 'app_key', 'installation_id'), true),
+    !in_array('taskflow', array_column(bizcore_apps_catalog((int) $first['id']), 'app_key', 'installation_id'), true),
     'Hosts should be able to uninstall optional applications.'
 );
 bizcore_apps_save_settings((int) $first['id'], 'wordbase', '{"page_size":"A4"}');
@@ -576,9 +693,29 @@ $assert(
     'Disabled in-app notification categories should not produce notifications.'
 );
 $assert(bizcore_resend_configuration_warning() !== null, 'Unconfigured Resend must produce a clear configuration warning.');
+$standardPlanId = (int) $database->query('SELECT id FROM plans WHERE plan_key = "standard"')->fetchColumn();
+$database->prepare('UPDATE workspaces SET plan = "standard", trial_ends_at = NULL WHERE id = ?')->execute([$workspaceId]);
+$database->prepare(
+    'INSERT INTO subscriptions (workspace_id, plan_id, status, provider, starts_at, created_at, updated_at)
+     VALUES (?, ?, "active", "test", ?, ?, ?)'
+)->execute([$workspaceId, $standardPlanId, gmdate('Y-m-d H:i:s'), gmdate('Y-m-d H:i:s'), gmdate('Y-m-d H:i:s')]);
+$standardSnapshot = bizcore_billing_snapshot($workspaceId);
+$assert(
+    $standardSnapshot['plan_key'] === 'standard'
+        && $standardSnapshot['team_member_seat_limit'] === 2
+        && $standardSnapshot['seat_total_limit'] === 3
+        && $standardSnapshot['paid_apps'],
+    'Membership snapshots should honor the active plan and count the Host within its seat allowance.'
+);
 $externalInvitation = bizcore_invite_workspace_member((int) $first['id'], 'new-member@example.test');
 $invitationQuery = [];
 parse_str((string) parse_url($externalInvitation['url'], PHP_URL_QUERY), $invitationQuery);
+$reservedTeamData = bizcore_workspace_team_data((int) $first['id']);
+$assert(
+    $reservedTeamData['occupied_seats'] === 3
+        && $reservedTeamData['team_member_seats_remaining'] === 0,
+    'Pending invitations should reserve team seats and appear in Host seat-usage totals.'
+);
 $newMember = bizcore_register_user('Morgan', 'New', 'new-member@example.test', 'correct-horse-3');
 $newMemberUserId = (int) $newMember['id'];
 $assert(
@@ -592,11 +729,111 @@ $assert(
         && (int) bizcore_database()->query('SELECT active_workspace_id FROM users WHERE id = ' . $newMemberUserId)->fetchColumn() === $workspaceId,
     'Accepting a team invitation should join and activate the invited workspace.'
 );
+$purchasedRequestId = bizcore_apps_request($secondUserId, 'invoicepro');
+$applicationId = (int) $database->query('SELECT id FROM applications WHERE app_key = "invoicepro"')->fetchColumn();
+$purchaseEvent = [
+    'id' => 'evt_bizcore_app_purchase_test',
+    'type' => 'checkout.session.completed',
+    'data' => ['object' => [
+        'id' => 'cs_test_invoicepro',
+        'mode' => 'subscription',
+        'payment_status' => 'paid',
+        'subscription' => 'sub_test_invoicepro',
+        'customer' => 'cus_test_workspace',
+        'current_period_end' => time() + 30 * 86400,
+        'amount_total' => 499,
+        'currency' => 'usd',
+        'metadata' => [
+            'workspace_id' => (string) $workspaceId,
+            'initiated_by' => (string) $first['id'],
+            'purchase_type' => 'app',
+            'billing_interval' => 'month',
+            'app_key' => 'invoicepro',
+            'application_id' => (string) $applicationId,
+            'request_id' => (string) $purchasedRequestId,
+        ],
+    ]],
+];
+bizcore_billing_handle_stripe_event($purchaseEvent);
+bizcore_billing_handle_stripe_event($purchaseEvent);
+$purchaseRequestState = $database->prepare('SELECT status FROM application_requests WHERE id = ?');
+$purchaseRequestState->execute([$purchasedRequestId]);
+$assert(
+    $purchaseRequestState->fetchColumn() === 'approved'
+        && bizcore_apps_require_installed((int) $first['id'], 'invoicepro')['app_key'] === 'invoicepro'
+        && (int) $database->query('SELECT COUNT(*) FROM application_subscriptions WHERE workspace_id = ' . $workspaceId . ' AND application_id = ' . $applicationId . ' AND status = "active"')->fetchColumn() === 1,
+    'A paid Stripe webhook should install the app, approve the member request, and create one active workspace subscription.'
+);
+$assert(
+    (int) $database->query('SELECT COUNT(*) FROM notifications WHERE user_id = ' . $secondUserId . ' AND title = "App request purchased"')->fetchColumn() === 1,
+    'A repeated paid checkout webhook should notify the requesting Team Member only once.'
+);
 $assert(
     bizcore_calendar_permission($newMemberUserId, $sharedCalendarId) === 'view'
         && count(bizcore_user_workspaces($newMemberUserId)) === 2,
     'Accepted team members should inherit shared calendar access while retaining their individual workspace.'
 );
+$trialWorkspaceStatement = $database->prepare(
+    'INSERT INTO workspaces (name, owner_user_id, plan, trial_ends_at, created_at)
+     VALUES (?, ?, "free_trial", ?, ?)'
+);
+$trialWorkspaceStatement->execute([
+    'Expired Trial Test',
+    $newMemberUserId,
+    gmdate('Y-m-d H:i:s', time() - 86400),
+    gmdate('Y-m-d H:i:s'),
+]);
+$expiredWorkspaceId = (int) $database->lastInsertId();
+$assert(
+    bizcore_billing_process_expired_trials() === 1
+        && bizcore_billing_process_expired_trials() === 0
+        && (int) $database->query('SELECT COUNT(*) FROM notifications WHERE user_id = ' . $newMemberUserId . ' AND title = "Your Free Trial has ended"')->fetchColumn() === 1,
+    'Expired trials should notify the workspace owner once without deleting workspace data.'
+);
+$testWebhookEvent = [
+    'id' => 'evt_bizcore_idempotency_test',
+    'type' => 'test.event',
+    'data' => ['object' => []],
+];
+bizcore_billing_handle_stripe_event($testWebhookEvent);
+bizcore_billing_handle_stripe_event($testWebhookEvent);
+$webhookRow = $database->prepare('SELECT processing_status FROM stripe_webhook_events WHERE event_id = ?');
+$webhookRow->execute([$testWebhookEvent['id']]);
+$assert(
+    $webhookRow->fetchColumn() === 'processed'
+        && (int) $database->query('SELECT COUNT(*) FROM stripe_webhook_events WHERE event_id = "evt_bizcore_idempotency_test"')->fetchColumn() === 1,
+    'Repeated Stripe webhook event IDs should be processed idempotently.'
+);
+$signingSecret = 'whsec_bizcore_test_only_secret';
+putenv('STRIPE_WEBHOOK_SECRET=' . $signingSecret);
+$signedPayload = json_encode([
+    'id' => 'evt_signed_test',
+    'object' => 'event',
+    'api_version' => '2024-06-20',
+    'created' => time(),
+    'data' => ['object' => []],
+    'livemode' => false,
+    'pending_webhooks' => 1,
+    'request' => null,
+    'type' => 'test.event',
+], JSON_THROW_ON_ERROR);
+$signatureTimestamp = time();
+$signatureDigest = hash_hmac('sha256', $signatureTimestamp . '.' . $signedPayload, $signingSecret);
+$signedEvent = bizcore_billing_verify_webhook(
+    $signedPayload,
+    't=' . $signatureTimestamp . ',v1=' . $signatureDigest
+);
+$assert(($signedEvent['id'] ?? '') === 'evt_signed_test', 'Stripe webhook verification should accept a valid test signature.');
+try {
+    bizcore_billing_verify_webhook(
+        $signedPayload . ' ',
+        't=' . $signatureTimestamp . ',v1=' . $signatureDigest
+    );
+    $assert(false, 'Stripe webhook verification should reject a payload whose signature does not match.');
+} catch (InvalidArgumentException) {
+    $assert(true, 'Stripe webhook verification should reject a payload whose signature does not match.');
+}
+putenv('STRIPE_WEBHOOK_SECRET=');
 $assert(
     !bizcore_send_email_template('notification', 'alex@example.test', ['title' => 'Test', 'body' => 'No delivery']),
     'Unconfigured Resend must not report email delivery as successful.'

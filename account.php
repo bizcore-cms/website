@@ -6,6 +6,7 @@ require_once __DIR__ . '/lib/auth.php';
 require_once __DIR__ . '/lib/email.php';
 require_once __DIR__ . '/lib/onboarding.php';
 require_once __DIR__ . '/lib/workspace.php';
+require_once __DIR__ . '/lib/storage.php';
 
 bizcore_start_session();
 
@@ -63,23 +64,35 @@ if ($action === 'profile-image') {
         exit;
     }
 
-    $imagePath = dirname(__DIR__) . '/private/profile-images/' . $filename;
-    if (!is_file($imagePath) || !is_readable($imagePath)) {
-        http_response_code(404);
-        exit;
+    $mimeType = false;
+    if (($imageProfile['profile_image_storage_backend'] ?? 'local') === 'r2') {
+        try {
+            $imageContents = bizcore_storage_read_user_asset((int) $imageUser['id'], 'profile-images/' . $filename);
+            $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($imageContents);
+        } catch (RuntimeException $exception) {
+            error_log('BIZCORE profile image R2 read failed: ' . $exception->getMessage());
+            http_response_code(404);
+            exit;
+        }
+    } else {
+        $imagePath = dirname(__DIR__) . '/private/profile-images/' . $filename;
+        if (!is_file($imagePath) || !is_readable($imagePath)) {
+            http_response_code(404);
+            exit;
+        }
+        $imageContents = file_get_contents($imagePath);
+        $mimeType = $imageContents === false ? false : (new finfo(FILEINFO_MIME_TYPE))->buffer($imageContents);
     }
-
-    $fileInfo = new finfo(FILEINFO_MIME_TYPE);
-    $mimeType = $fileInfo->file($imagePath);
     if (!in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'], true)) {
         http_response_code(404);
         exit;
     }
 
     header('Content-Type: ' . $mimeType);
+    header('Content-Length: ' . strlen($imageContents));
     header('Cache-Control: private, no-store, max-age=0');
     header('X-Content-Type-Options: nosniff');
-    readfile($imagePath);
+    echo $imageContents;
     exit;
 }
 
@@ -482,6 +495,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $upload = $_FILES['profile_image'] ?? null;
                     $uploadExtension = null;
+                    $uploadMimeType = null;
                     if (is_array($upload) && (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
                         $uploadError = (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE);
                         if ($uploadError !== UPLOAD_ERR_OK) {
@@ -513,6 +527,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $errors[] = 'Choose a valid JPEG, PNG, or WebP image no larger than 6,000 by 6,000 pixels.';
                             } else {
                                 $uploadExtension = $allowedImageTypes[$mimeType];
+                                $uploadMimeType = $mimeType;
                             }
                         }
                     }
@@ -523,48 +538,84 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $newImageFilename = $uploadExtension
                             ? bin2hex(random_bytes(16)) . '.' . $uploadExtension
                             : ($oldImageFilename !== '' ? $oldImageFilename : null);
-                        $newImagePath = null;
-                        $imageDirectory = dirname(__DIR__) . '/private/profile-images';
+                        $newImageBackend = $uploadExtension
+                            ? 'r2'
+                            : (string) ($profile['profile_image_storage_backend'] ?? 'local');
+                        $newImageSize = $uploadExtension
+                            ? (int) $upload['size']
+                            : (int) ($profile['profile_image_size'] ?? 0);
+                        $newImageStoredInR2 = false;
 
                         if ($uploadExtension) {
-                            if (!is_dir($imageDirectory) && !mkdir($imageDirectory, 0700, true) && !is_dir($imageDirectory)) {
-                                throw new RuntimeException('Could not create private profile image storage.');
-                            }
-                            $newImagePath = $imageDirectory . '/' . $newImageFilename;
-                            if (!move_uploaded_file((string) $upload['tmp_name'], $newImagePath)) {
-                                throw new RuntimeException('Could not store the uploaded profile image.');
-                            }
-                            if (!chmod($newImagePath, 0600)) {
-                                if (!unlink($newImagePath)) {
-                                    error_log('Could not remove an unsecured profile image upload.');
+                            try {
+                                $imageContents = file_get_contents((string) $upload['tmp_name']);
+                                if ($imageContents === false) {
+                                    throw new RuntimeException('Could not read the uploaded profile image.');
                                 }
-                                throw new RuntimeException('Could not secure the uploaded profile image.');
+                                bizcore_storage_store_user_asset(
+                                    (int) $onboardingUser['id'],
+                                    'profile-images/' . $newImageFilename,
+                                    $imageContents,
+                                    (string) $uploadMimeType
+                                );
+                                $newImageStoredInR2 = true;
+                            } catch (Throwable $exception) {
+                                error_log('Could not store an onboarding profile image in R2: ' . $exception->getMessage());
+                                $errors[] = str_contains($exception->getMessage(), 'Cloudflare R2 is not configured')
+                                    ? $exception->getMessage()
+                                    : 'The profile image could not be saved to secure cloud storage. Please try again.';
                             }
                         }
 
-                        try {
-                            bizcore_save_onboarding_profile($onboardingUser, $onboardingDraft, $newImageFilename);
-                        } catch (Throwable $exception) {
-                            if ($newImagePath !== null && is_file($newImagePath) && !unlink($newImagePath)) {
-                                error_log('Could not remove an uncommitted profile image after onboarding failed.');
+                        if (!$errors) {
+                            try {
+                                bizcore_save_onboarding_profile(
+                                    $onboardingUser,
+                                    $onboardingDraft,
+                                    $newImageFilename,
+                                    $newImageBackend,
+                                    $newImageSize
+                                );
+                            } catch (Throwable $exception) {
+                                if ($newImageStoredInR2) {
+                                    try {
+                                        bizcore_storage_delete_user_asset(
+                                            (int) $onboardingUser['id'],
+                                            'profile-images/' . $newImageFilename
+                                        );
+                                    } catch (Throwable $cleanupException) {
+                                        error_log('Could not remove an uncommitted R2 profile image after onboarding failed.');
+                                    }
+                                }
+                                throw $exception;
                             }
-                            throw $exception;
-                        }
 
-                        if (
-                            $newImagePath !== null
-                            && preg_match('/^[a-f0-9]{32}\.(?:jpg|png|webp)$/', $oldImageFilename)
-                            && $oldImageFilename !== $newImageFilename
-                        ) {
-                            $oldImagePath = $imageDirectory . '/' . $oldImageFilename;
-                            if (is_file($oldImagePath) && !unlink($oldImagePath)) {
-                                error_log('Could not remove the replaced private profile image.');
+                            if (
+                                $newImageStoredInR2
+                                && preg_match('/^[a-f0-9]{32}\.(?:jpg|png|webp)$/', $oldImageFilename)
+                                && $oldImageFilename !== $newImageFilename
+                            ) {
+                                if (($profile['profile_image_storage_backend'] ?? 'local') === 'r2') {
+                                    try {
+                                        bizcore_storage_delete_user_asset(
+                                            (int) $onboardingUser['id'],
+                                            'profile-images/' . $oldImageFilename
+                                        );
+                                    } catch (Throwable $cleanupException) {
+                                        error_log('Could not remove the replaced R2 profile image.');
+                                    }
+                                } else {
+                                    $oldImagePath = dirname(__DIR__) . '/private/profile-images/' . $oldImageFilename;
+                                    if (is_file($oldImagePath) && !unlink($oldImagePath)) {
+                                        error_log('Could not remove the replaced private profile image.');
+                                    }
+                                }
                             }
-                        }
 
-                        unset($_SESSION['onboarding_draft']);
-                        header('Location: ' . bizcore_app_url('?view=dashboard'));
-                        exit;
+                            unset($_SESSION['onboarding_draft']);
+                            header('Location: ' . bizcore_app_url('?view=dashboard'));
+                            exit;
+                        }
                     }
 
                     bizcore_store_onboarding_draft($onboardingUser, $onboardingDraft, $onboardingHighestStep);

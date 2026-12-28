@@ -897,9 +897,25 @@ Do not reuse a deleted drive number.
 
 ### R2 storage organization
 
-Use a logical object-key structure such as:
+User files in BIZCORE Storage use a logical object-key structure such as:
 
 `users/Y82jK43pW3/drives/USD-Y82jK43pW3-001/files/...`
+
+Private profile images, calendar attachments, and Assistant attachments also
+stay under that user's prefix, in `profile-images/`, `calendar-events/`, and
+`assistant-attachments/` respectively. Their database records retain ownership
+and access rules; their object contents are private R2 objects.
+
+AppZone marketplace assets use a separate namespace:
+
+`apps/taskflow/releases/1.0.0/package.zip`
+
+Only active marketplace listings (`mandatory = 0`) receive an `apps/<app_key>/`
+prefix. Default BIZCORE apps (Wordbase, Spreadsheets, Notes, and Calendar) are
+provided by the application itself and must never be published under `apps/`.
+R2 directories are key prefixes; the namespace provisioning command writes
+private `.keep` marker objects so the user and AppZone prefixes are visible in
+the bucket before their first upload.
 
 Use the database to track:
 - User ownership.
@@ -1652,6 +1668,10 @@ not provide environment variables directly. Never commit `.env`.
 | `RESEND_API_KEY` | Private server-side Resend API key. Never expose it to JavaScript. |
 | `BIZCORE_RESEND_FROM` | Verified sender address for transactional email. |
 | `BIZCORE_MAIL_FROM` | Legacy sender fallback; prefer `BIZCORE_RESEND_FROM`. |
+| `STRIPE_SECRET_KEY` | Private Stripe API key; use an `sk_test_` key until test-mode checkout and webhooks are verified. |
+| `STRIPE_PUBLISHABLE_KEY` | Stripe publishable key. Payment details are collected by Stripe, never by BIZCORE. |
+| `STRIPE_WEBHOOK_SECRET` | Private signing secret for the `stripe-webhook.php` endpoint. |
+| `STRIPE_ALLOW_LIVE_MODE` | Must remain `false` until production activation is explicitly approved. |
 | `ADMIN_NAME` | Display name for the environment-configured administrator. |
 | `ADMIN_EMAIL` | Administrator sign-in email. |
 | `ADMIN_PASSWORD` | Administrator sign-in secret. No default administrator is created. |
@@ -1678,7 +1698,12 @@ the production driver must be confirmed on the Hostinger account.
 5. Apply the additive migration with `php migrate.php`. New registrations
    automatically receive a `USD-<username>-001` drive; additional drive
    numbers are permanent and are not reused.
-6. Run `php tests/r2-integration.php` from the server to verify a real
+6. Run `php scripts/provision-r2-namespaces.php` to create/ensure private
+   `users/<username>/` and active AppZone `apps/<app_key>/` prefixes, including
+   each current user's drive root and private upload categories. Rerun after
+   adding marketplace listings or if you need to provision new accounts in
+   advance.
+7. Run `php tests/r2-integration.php` from the server to verify a real
    presigned upload, HEAD check, and download round-trip. The test removes its
    temporary object. This check requires working credentials and a bucket with
    read/write access.
@@ -1703,39 +1728,57 @@ Trial, Starter, Standard, Pro, Executive, and Corporate PRO; active rows in
    in the private hosting environment. To enable BIZCORE Assistant, also set
    `AI_API_KEY`, `AI_API_BASE_URL`, and `AI_MODEL`. Keep all credentials
    server-side and verify that the sender domain is authorized in Resend.
+   For billing validation, configure Stripe test keys and a test webhook
+   signing secret; do not enable live keys or set `STRIPE_ALLOW_LIVE_MODE=true`.
 4. Back up the database, then run `php migrate.php` from SSH or a one-time
    deployment command. Check that the migration exits successfully before
    serving the updated code. Migrations create or extend structures and do not
    drop tables or records.
-5. Add a Hostinger Cron job for `php /path/to/website/cron/calendar-reminders.php`
-   at the desired reminder frequency and `php /path/to/website/cron/storage-cleanup.php`
-   to remove abandoned R2 uploads.
-6. Verify HTTPS, Resend email delivery, R2 integration, administrator sign-in,
-   calendar permissions, and database connectivity on the deployed site.
-7. Keep `data/` and private uploads out of public HTTP access. Use
+5. Add Hostinger Cron jobs for `php /path/to/website/cron/calendar-reminders.php`
+   at the desired reminder frequency, `php /path/to/website/cron/storage-cleanup.php`
+   to remove abandoned R2 uploads, and `php /path/to/website/cron/billing-trial-expiration.php`
+   daily to notify owners when trials expire.
+6. Configure Stripe's webhook endpoint as `https://<site>/stripe-webhook.php`
+   and subscribe to Checkout completion/expiration, subscription lifecycle,
+   and invoice paid/failed events. Complete plan, add-on, AppZone purchase,
+   cancellation, payment-failure, and duplicate-webhook tests using Stripe test
+   cards and the test webhook secret before considering billing production-ready.
+7. Verify HTTPS, Resend email delivery, R2 integration, administrator sign-in,
+   calendar/team permissions, and database connectivity on the deployed site.
+8. Keep `data/` and private uploads out of public HTTP access. Use
    Hostinger backups or a separate protected backup destination for database
    recovery; do not expose backups as downloadable files.
 
-Billing-provider flows, support reply workflows, and third-party AppZone
-integrations remain unimplemented. BIZCORE Assistant's real provider client,
-streaming, and quota metering are implemented, but live requests require
-private provider credentials and have not been verified in this environment.
+Stripe Checkout, signed/idempotent webhook processing, plan changes, recurring
+add-ons, AppZone subscriptions, and payment history are implemented. They have
+not been exercised against Stripe test credentials in this environment; keep
+production billing disabled until those workflows pass. Support reply
+workflows and third-party AppZone integrations remain unimplemented. BIZCORE
+Assistant's real provider client, streaming, and quota metering are implemented,
+but live requests require private provider credentials and have not been
+verified in this environment.
 R2 uploads/downloads are implemented but require private server credentials
 and a bucket CORS policy; run the integration check below after configuring
 them. Production MySQL and live Resend delivery require deployment credentials.
 
-## Dashboard, calendar, storage, apps, and Assistant file inventory
+## Dashboard, calendar, storage, apps, Assistant, and commercial file inventory
 
 | File | Responsibility |
 |---|---|
 | `api.php` | CSRF-protected event, invitation, workspace, notification, resource, and cloud-storage actions; authenticated private downloads. |
 | `cron/storage-cleanup.php` | CLI-only cleanup of expired R2 upload reservations and orphaned uploaded objects. |
-| `composer.json`, `composer.lock` | AWS SDK for PHP dependency used for R2-compatible S3 requests. |
+| `cron/billing-trial-expiration.php` | CLI-only daily notification for expired free trials; workspace data is retained. |
+| `composer.json`, `composer.lock` | AWS SDK for PHP for R2 and Stripe PHP SDK for subscriptions, Checkout, and webhook verification. |
+| `lib/billing.php`, `stripe-webhook.php` | Host-only Stripe Checkout/portal, saved catalog prices, plan changes, recurring allowances, application subscriptions, and signed/idempotent webhook processing. |
+| `database/migrations/20270115_000001_commercial_marketplace_billing.php` | Seed membership/add-on prices and extend marketplace metadata, reviews, ads, subscriptions, and webhook tracking. |
 | `lib/storage.php` | R2 configuration, presigned upload/download, quota reservations, drive sequencing, file/folder operations, sharing checks, versions, and safe previews. |
 | `lib/apps.php` | Workspace-scoped app catalog/install permissions, request review, private document CRUD, rich-text sanitization, and workbook validation. |
 | `lib/assistant.php` | Private Assistant conversations/attachments, authorized read-only workspace context, OpenAI-compatible streaming, and workspace-level usage reservations. |
 | `lib/office_exports.php` | Generate DOCX and XLSX Office packages without a runtime ZIP dependency. |
 | `database/migrations/20270112_000001_apps_assistant.php` | Add app metadata, document fields, and Assistant conversations, messages, attachments, and usage tables. |
+| `database/migrations/20270113_000001_r2_appzone_namespaces.php` | Assign R2 prefixes only to optional AppZone marketplace listings; keep default BIZCORE apps unassigned. |
+| `database/migrations/20270114_000001_r2_user_uploads.php` | Add storage-backend metadata for private R2 profile images and event/Assistant attachments while retaining legacy local-file support. |
+| `scripts/provision-r2-namespaces.php` | CLI-only, idempotently provision private user/drive and AppZone marker prefixes in the configured R2 bucket. |
 | `assets/js/apps.js`, `assets/js/spreadsheet-formulas.js`, `assets/js/spreadsheet.js` | App/document autosave, Assistant streaming UI, formula-backed workbook editing, and CSV/XLSX exports. |
 | `tests/spreadsheet-formulas.js` | Node checks for supported workbook formulas, ranges, cycles, and invalid syntax. |
 | `database/migrations/20270111_000001_cloud_storage.php` | Add storage drives/workspace links, reservations, versions, favorites, shares, history, and purchased-storage allowance records. |

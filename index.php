@@ -12,10 +12,14 @@ bizcore_start_session();
 
 $currentUser = bizcore_current_user();
 $currentView = (string) ($_GET['view'] ?? 'dashboard');
-$showDashboard = $currentUser && in_array($currentView, ['dashboard', 'calendar', 'notifications', 'documents', 'messages', 'storage', 'apps', 'assistant'], true);
+$showDashboard = $currentUser && in_array(
+    $currentView,
+    ['dashboard', 'calendar', 'notifications', 'documents', 'messages', 'storage', 'apps', 'appzone', 'team', 'billing', 'assistant'],
+    true
+);
 $currentView = $showDashboard ? $currentView : 'dashboard';
 $returnParameters = ['view' => $currentView];
-foreach (['calendar', 'date', 'mode', 'type', 'id', 'drive', 'folder', 'tab', 'sort', 'q', 'conversation'] as $returnKey) {
+foreach (['calendar', 'date', 'mode', 'type', 'id', 'app', 'drive', 'folder', 'tab', 'sort', 'q', 'conversation', 'category'] as $returnKey) {
     if (isset($_GET[$returnKey]) && is_scalar($_GET[$returnKey])) {
         $returnParameters[$returnKey] = (string) $_GET[$returnKey];
     }
@@ -23,6 +27,11 @@ foreach (['calendar', 'date', 'mode', 'type', 'id', 'drive', 'folder', 'tab', 's
 $defaultReturnTo = 'index.php?' . http_build_query($returnParameters);
 $userId = (int) ($currentUser['id'] ?? 0);
 $dashboard = $showDashboard ? bizcore_dashboard_data($currentUser) : null;
+$canAccessApps = $showDashboard && (int) $dashboard['workspace_id'] > 0
+    && bizcore_workspace_feature_allowed($userId, (int) $dashboard['workspace_id'], 'apps');
+$billingSnapshot = $showDashboard && (int) $dashboard['workspace_id'] > 0
+    ? bizcore_billing_snapshot((int) $dashboard['workspace_id'])
+    : null;
 $flash = $_SESSION['bizcore_flash'] ?? null;
 unset($_SESSION['bizcore_flash']);
 $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -125,13 +134,18 @@ if ($showDashboard) {
 }
 $document = null;
 $documents = [];
+$documentsError = null;
 $documentType = 'document';
 if ($showDashboard && $currentView === 'documents') {
     $documentType = (string) ($_GET['type'] ?? 'document');
     if (!in_array($documentType, ['document', 'spreadsheet', 'note'], true)) {
         $documentType = 'document';
     }
-    $documents = bizcore_apps_documents($userId, $documentType, (string) ($_GET['q'] ?? ''));
+    try {
+        $documents = bizcore_apps_documents($userId, $documentType, (string) ($_GET['q'] ?? ''));
+    } catch (RuntimeException $exception) {
+        $documentsError = $exception->getMessage();
+    }
     $requestedDocumentId = (int) ($_GET['id'] ?? 0);
     if ($requestedDocumentId > 0) {
         try {
@@ -146,6 +160,17 @@ if ($showDashboard && $currentView === 'documents') {
 }
 $applicationCatalog = [];
 $pendingApplicationRequests = [];
+$marketplaceApplications = [];
+$marketplaceFeatured = [];
+$marketplaceListing = null;
+$marketplaceError = null;
+$marketplaceInstalled = [];
+$teamData = null;
+$billingPlans = [];
+$billingAddons = [];
+$billingPayments = [];
+$billingSubscriptions = [];
+$billingAppSubscriptions = [];
 $assistantConversations = [];
 $assistantMessages = [];
 $assistantConversation = null;
@@ -157,6 +182,59 @@ if ($showDashboard && in_array($currentView, ['apps', 'assistant'], true)) {
 }
 if ($showDashboard && $currentView === 'apps' && $dashboard['is_host']) {
     $pendingApplicationRequests = bizcore_apps_pending_requests($userId);
+}
+if ($showDashboard && $currentView === 'appzone') {
+    $marketplaceFeatured = bizcore_apps_marketplace_featured();
+    if (isset($_GET['app']) && is_scalar($_GET['app']) && (string) $_GET['app'] !== '') {
+        try {
+            $marketplaceListing = bizcore_apps_marketplace_listing((string) $_GET['app']);
+        } catch (RuntimeException $exception) {
+            $marketplaceError = $exception->getMessage();
+        }
+    } else {
+        $defaultMarketplaceSort = (string) ($_GET['category'] ?? '') === 'recent' ? 'newest' : 'popular';
+        $marketplaceApplications = bizcore_apps_marketplace_catalog([
+            'category' => (string) ($_GET['category'] ?? ''),
+            'q' => (string) ($_GET['q'] ?? ''),
+            'sort' => (string) ($_GET['sort'] ?? $defaultMarketplaceSort),
+        ]);
+    }
+    $installedStatement = bizcore_database()->prepare(
+        'SELECT application_id FROM application_installations WHERE workspace_id = ?'
+    );
+    $installedStatement->execute([(int) $dashboard['workspace_id']]);
+    $marketplaceInstalled = array_fill_keys(array_map('intval', $installedStatement->fetchAll(PDO::FETCH_COLUMN)), true);
+}
+if ($showDashboard && $currentView === 'team' && $dashboard['is_host']) {
+    $teamData = bizcore_workspace_team_data($userId);
+}
+if ($showDashboard && $currentView === 'billing') {
+    $billingPlans = bizcore_billing_plans();
+    $billingAddons = bizcore_billing_addons();
+    $workspaceId = (int) $dashboard['workspace_id'];
+    $paymentStatement = bizcore_database()->prepare(
+        'SELECT amount_minor, currency, status, metadata, created_at
+         FROM payments WHERE workspace_id = ? ORDER BY created_at DESC, id DESC LIMIT 50'
+    );
+    $paymentStatement->execute([$workspaceId]);
+    $billingPayments = $paymentStatement->fetchAll();
+    $subscriptionStatement = bizcore_database()->prepare(
+        "SELECT s.id, s.status, s.current_period_end, s.cancel_at_period_end, p.name AS plan_name,
+                (SELECT GROUP_CONCAT(si.item_key) FROM subscription_items si WHERE si.subscription_id = s.id) AS item_keys
+         FROM subscriptions s JOIN plans p ON p.id = s.plan_id
+         WHERE s.workspace_id = ? AND s.provider = 'stripe' AND s.status IN ('active', 'trialing', 'past_due')
+         ORDER BY s.id DESC"
+    );
+    $subscriptionStatement->execute([$workspaceId]);
+    $billingSubscriptions = $subscriptionStatement->fetchAll();
+    $appSubscriptionStatement = bizcore_database()->prepare(
+        'SELECT s.id, s.status, s.current_period_end, s.cancel_at_period_end, a.name AS application_name, a.price_minor
+         FROM application_subscriptions s JOIN applications a ON a.id = s.application_id
+         WHERE s.workspace_id = ? AND s.status IN ("active", "trialing", "past_due")
+         ORDER BY a.name'
+    );
+    $appSubscriptionStatement->execute([$workspaceId]);
+    $billingAppSubscriptions = $appSubscriptionStatement->fetchAll();
 }
 if ($showDashboard && $currentView === 'assistant') {
     $assistantConversations = bizcore_assistant_conversations($userId, (string) ($_GET['q'] ?? ''));
@@ -173,14 +251,19 @@ if ($showDashboard && $currentView === 'assistant') {
     $assistantConfigured = bizcore_assistant_config()['configured'];
 }
 $workspaceMessages = [];
+$workspaceMessagesError = null;
 if ($showDashboard && $currentView === 'messages') {
-    $messageStatement = bizcore_database()->prepare(
-        'SELECT m.*, u.first_name, u.last_name FROM workspace_messages m
-         JOIN users u ON u.id = m.sender_user_id WHERE m.workspace_id = ?
-         ORDER BY m.created_at DESC, m.id DESC LIMIT 50'
-    );
-    $messageStatement->execute([(int) $dashboard['workspace_id']]);
-    $workspaceMessages = $messageStatement->fetchAll();
+    if (!bizcore_workspace_feature_allowed($userId, (int) $dashboard['workspace_id'], 'collaboration')) {
+        $workspaceMessagesError = 'Your Host has disabled collaboration features for your workspace account.';
+    } else {
+        $messageStatement = bizcore_database()->prepare(
+            'SELECT m.*, u.first_name, u.last_name FROM workspace_messages m
+             JOIN users u ON u.id = m.sender_user_id WHERE m.workspace_id = ?
+             ORDER BY m.created_at DESC, m.id DESC LIMIT 50'
+        );
+        $messageStatement->execute([(int) $dashboard['workspace_id']]);
+        $workspaceMessages = $messageStatement->fetchAll();
+    }
 }
 $workspaceFolders = [];
 $storageDrives = $showDashboard ? bizcore_storage_drives($userId) : [];
@@ -491,6 +574,7 @@ if (($_GET['action'] ?? '') === 'logout') {
         <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
         <symbol id="i-map-pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
         <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM20 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+        <symbol id="i-credit-card" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
         <symbol id="i-close" viewBox="0 0 24 24"><path d="m18 6-12 12M6 6l12 12"/></symbol>
@@ -510,15 +594,21 @@ if (($_GET['action'] ?? '') === 'logout') {
                 <a class="nav-item <?= $currentView === 'assistant' ? 'is-active' : '' ?>" href="?view=assistant" <?= $currentView === 'assistant' ? 'aria-current="page"' : '' ?>><svg class="icon assistant-nav-icon"><use href="#i-spark"/></svg><span>Assistant</span><span class="nav-new">AI</span></a>
                 <a class="nav-item <?= $currentView === 'calendar' ? 'is-active' : '' ?>" href="?view=calendar" <?= $currentView === 'calendar' ? 'aria-current="page"' : '' ?>><svg class="icon"><use href="#i-calendar"/></svg><span>Calendar</span></a>
                 <a class="nav-item <?= $currentView === 'apps' ? 'is-active' : '' ?>" href="?view=apps" <?= $currentView === 'apps' ? 'aria-current="page"' : '' ?>><svg class="icon"><use href="#i-apps"/></svg><span>Apps</span></a>
-                <button class="nav-item" type="button" data-section="AppZone"><svg class="icon"><use href="#i-store"/></svg><span>AppZone</span></button>
+                <a class="nav-item <?= $currentView === 'appzone' ? 'is-active' : '' ?>" href="?view=appzone" <?= $currentView === 'appzone' ? 'aria-current="page"' : '' ?>><svg class="icon"><use href="#i-store"/></svg><span>AppZone</span></a>
                 <a class="nav-item <?= $currentView === 'storage' ? 'is-active' : '' ?>" href="?view=storage" <?= $currentView === 'storage' ? 'aria-current="page"' : '' ?>><svg class="icon"><use href="#i-folder"/></svg><span>Storage</span></a>
             </nav>
 
-            <button class="upgrade-card" type="button" data-action="upgrade">
+            <a class="upgrade-card" href="?view=billing">
                 <span class="upgrade-orb">✦</span>
                 <span><strong>Make room to grow</strong><small>Explore BIZCORE plans</small></span>
                 <svg class="icon"><use href="#i-arrow-up-right"/></svg>
-            </button>
+            </a>
+            <?php if ($currentUser && $dashboard['is_host']): ?>
+                <nav class="sidebar-management-nav" aria-label="Workspace management">
+                    <a class="nav-item <?= $currentView === 'team' ? 'is-active' : '' ?>" href="?view=team"><svg class="icon"><use href="#i-users"/></svg><span>Team Management</span></a>
+                    <a class="nav-item <?= $currentView === 'billing' ? 'is-active' : '' ?>" href="?view=billing"><svg class="icon"><use href="#i-credit-card"/></svg><span>Membership &amp; Billing</span></a>
+                </nav>
+            <?php endif; ?>
 
             <div class="sidebar-bottom">
                 <div class="nav-caption">SUPPORT</div>
@@ -682,7 +772,7 @@ if (($_GET['action'] ?? '') === 'logout') {
                 <section class="quick-access-section">
                     <div class="section-heading">
                         <div><h2>Quick access</h2><p>Pick up where you left off</p></div>
-                        <button class="text-button" type="button" data-section="Apps">View all apps <svg class="icon"><use href="#i-chevron"/></svg></button>
+                        <a class="text-button" href="?view=apps">View all apps <svg class="icon"><use href="#i-chevron"/></svg></a>
                     </div>
                     <div class="quick-access-grid">
                         <a class="quick-app" href="?view=documents&type=document">
@@ -694,9 +784,9 @@ if (($_GET['action'] ?? '') === 'logout') {
                         <a class="quick-app" href="?view=documents&type=note">
                             <span class="app-icon notes"><svg class="icon"><use href="#i-file"/></svg></span><span class="quick-app-copy"><strong>Notes</strong><small>Ideas &amp; lists</small></span><svg class="icon quick-arrow"><use href="#i-arrow-up-right"/></svg>
                         </a>
-                        <button class="quick-app assistant-app" type="button" data-app="Assistant">
+                        <a class="quick-app assistant-app" href="?view=assistant">
                             <span class="app-icon assistant"><svg class="icon"><use href="#i-spark"/></svg></span><span class="quick-app-copy"><strong>Assistant</strong><small>AI workspace helper</small></span><svg class="icon quick-arrow"><use href="#i-arrow-up-right"/></svg>
-                        </button>
+                        </a>
                     </div>
                 </section>
 
@@ -708,9 +798,9 @@ if (($_GET['action'] ?? '') === 'logout') {
                         <p><?= $dashboard['is_host'] ? 'Find thoughtful tools to make your team’s day a little easier.' : 'Explore workspace plans and tools as your business grows.' ?></p>
                     </div>
                     <?php if ($dashboard['is_host']): ?>
-                        <button class="button button-light" type="button" data-section="AppZone">Explore apps <svg class="icon"><use href="#i-arrow-up-right"/></svg></button>
+                        <a class="button button-light" href="?view=appzone">Explore apps <svg class="icon"><use href="#i-arrow-up-right"/></svg></a>
                     <?php else: ?>
-                        <button class="button button-light" type="button" data-action="upgrade">Explore plans <svg class="icon"><use href="#i-arrow-up-right"/></svg></button>
+                        <a class="button button-light" href="?view=billing">Explore plans <svg class="icon"><use href="#i-arrow-up-right"/></svg></a>
                     <?php endif; ?>
                 </section>
 
@@ -993,6 +1083,9 @@ if (($_GET['action'] ?? '') === 'logout') {
                         </form>
                     </section>
                 <?php elseif ($currentView === 'documents'): ?>
+                    <?php if ($documentsError): ?>
+                        <section class="panel access-denied"><h1><?= $h(match ($documentType) { 'spreadsheet' => 'Spreadsheets', 'note' => 'Notes', default => 'Wordbase' }) ?></h1><p><?= $h($documentsError) ?></p></section>
+                    <?php else: ?>
                     <section class="apps-page-heading">
                         <div><p class="eyebrow">WORKSPACE APPS</p><h1><?= $h(match ($documentType) { 'spreadsheet' => 'Spreadsheets', 'note' => 'Notes', default => 'Wordbase' }) ?></h1><p class="welcome-subtitle">Your private, autosaved workspace items.</p></div>
                         <button class="button button-primary" type="button" data-app-document-new="<?= $h($documentType) ?>">New <?= $h(match ($documentType) { 'spreadsheet' => 'spreadsheet', 'note' => 'note', default => 'document' }) ?></button>
@@ -1058,6 +1151,212 @@ if (($_GET['action'] ?? '') === 'logout') {
                             <section class="panel document-editor empty-state">Choose an item or create a new one.</section>
                         <?php endif; ?>
                     </div>
+                    <?php endif; ?>
+                <?php elseif ($currentView === 'appzone' && !$canAccessApps): ?>
+                    <section class="panel access-denied"><h1>AppZone access unavailable</h1><p>Your Host has disabled applications for this workspace account.</p></section>
+                <?php elseif ($currentView === 'appzone'): ?>
+                    <?php if ($marketplaceListing): ?>
+                        <?php
+                            $listingPrice = (int) $marketplaceListing['price_minor'];
+                            $listingInstalled = isset($marketplaceInstalled[(int) $marketplaceListing['id']]);
+                            $listingIcon = (string) ($marketplaceListing['icon_key'] ?? 'apps');
+                            $hostNameStatement = bizcore_database()->prepare(
+                                'SELECT u.first_name FROM workspace_members wm JOIN users u ON u.id = wm.user_id
+                                 WHERE wm.workspace_id = ? AND wm.role = "host" AND wm.joined_at IS NOT NULL ORDER BY u.id LIMIT 1'
+                            );
+                            $hostNameStatement->execute([(int) $dashboard['workspace_id']]);
+                            $hostFirstName = (string) ($hostNameStatement->fetchColumn() ?: 'Host');
+                            $requestMessage = 'Dear ' . $hostFirstName . ",\n\n"
+                                . trim((string) $currentUser['first_name'] . ' ' . (string) $currentUser['last_name'])
+                                . ' is requesting for you to take a look at ' . (string) $marketplaceListing['name'] . '.';
+                        ?>
+                        <section class="apps-page-heading">
+                            <div><p class="eyebrow"><a href="?view=appzone">AppZone</a> / <?= $h((string) $marketplaceListing['category']) ?></p><h1><?= $h((string) $marketplaceListing['name']) ?></h1><p class="welcome-subtitle">A marketplace demo listing. The named product is not represented as a shipped developer application.</p></div>
+                            <a class="button button-outline" href="?view=appzone">Back to AppZone</a>
+                        </section>
+                        <section class="panel marketplace-detail">
+                            <div class="marketplace-detail-hero <?= $listingIcon === 'taskflow' || $listingIcon === 'teamconnect' ? 'is-orange' : '' ?>">
+                                <span class="app-icon <?= $h($listingIcon) ?>"><?= $h(strtoupper(substr((string) $marketplaceListing['name'], 0, 1))) ?></span>
+                                <div><span class="marketplace-demo-tag">DEMO LISTING</span><h2><?= $h((string) $marketplaceListing['name']) ?></h2><p><?= $h((string) $marketplaceListing['description']) ?></p></div>
+                                <strong class="marketplace-detail-price"><?= $listingPrice === 0 ? 'Free' : '$' . number_format($listingPrice / 100, 2) . ' / month' ?></strong>
+                            </div>
+                            <div class="marketplace-detail-grid">
+                                <div>
+                                    <h3>About this application</h3>
+                                    <p><?= $h((string) $marketplaceListing['description']) ?></p>
+                                    <h3>Features listed</h3>
+                                    <?php if ($marketplaceListing['features'] === []): ?><p class="empty-state">No product features have been published.</p><?php else: ?><ul class="marketplace-feature-list"><?php foreach ($marketplaceListing['features'] as $feature): ?><li><?= $h((string) $feature) ?></li><?php endforeach; ?></ul><?php endif; ?>
+                                    <h3>Screenshots</h3>
+                                    <?php if ($marketplaceListing['screenshots'] === []): ?><p class="empty-state">No publisher screenshots have been provided for this demo listing.</p><?php else: ?><div class="marketplace-screenshot-grid"><?php foreach ($marketplaceListing['screenshots'] as $screenshot): ?><img src="<?= $h((string) $screenshot) ?>" alt="<?= $h((string) $marketplaceListing['name']) ?> screenshot" loading="lazy"><?php endforeach; ?></div><?php endif; ?>
+                                    <h3>Ratings &amp; reviews</h3>
+                                    <p class="marketplace-rating-summary"><?= number_format((float) $marketplaceListing['average_rating'], 1) ?> / 5 · <?= (int) $marketplaceListing['review_count'] ?> reviews</p>
+                                    <?php foreach ($marketplaceListing['reviews'] as $review): ?><article class="marketplace-review"><strong><?= $h(trim($review['first_name'] . ' ' . $review['last_name'])) ?> · <?= str_repeat('★', (int) $review['rating']) ?></strong><p><?= $h((string) ($review['review'] ?? '')) ?></p></article><?php endforeach; ?>
+                                    <?php if ($listingInstalled): ?><form class="marketplace-review-form" data-marketplace-review-form>
+                                        <input type="hidden" name="app_key" value="<?= $h((string) $marketplaceListing['app_key']) ?>">
+                                        <label>Rating <select name="rating" required><option value="">Choose rating</option><?php for ($rating = 5; $rating >= 1; $rating--): ?><option value="<?= $rating ?>"><?= $rating ?> star<?= $rating === 1 ? '' : 's' ?></option><?php endfor; ?></select></label>
+                                        <label>Review <textarea name="review" maxlength="2000" rows="3" placeholder="Share your experience (optional)"></textarea></label>
+                                        <button class="button button-outline" type="submit">Save review</button>
+                                    </form><?php endif; ?>
+                                </div>
+                                <aside class="panel marketplace-purchase-card">
+                                    <span class="app-icon <?= $h($listingIcon) ?>"><?= $h(strtoupper(substr((string) $marketplaceListing['name'], 0, 1))) ?></span>
+                                    <h3><?= $h((string) $marketplaceListing['name']) ?></h3>
+                                    <p>Developer: <?= $h((string) $marketplaceListing['developer']) ?></p>
+                                    <p class="marketplace-price-large"><?= $listingPrice === 0 ? 'Free' : '$' . number_format($listingPrice / 100, 2) . ' <small>/ month</small>' ?></p>
+                                    <p class="marketplace-terms"><?= $listingPrice > 0 ? 'Recurring monthly subscription. The Host is charged; Team Members are never billed for workspace purchases.' : 'No charge for this listing.' ?></p>
+                                    <?php if ($listingInstalled): ?>
+                                        <a class="button button-primary" href="?view=apps">Open in Apps</a>
+                                    <?php elseif ($listingPrice === 0): ?>
+                                        <button class="button button-primary" type="button" data-app-install="<?= $h((string) $marketplaceListing['app_key']) ?>">Install free app</button>
+                                    <?php elseif (!$dashboard['is_host']): ?>
+                                        <button class="button button-primary" type="button" data-app-request-open data-app-key="<?= $h((string) $marketplaceListing['app_key']) ?>" data-app-name="<?= $h((string) $marketplaceListing['name']) ?>" data-app-description="<?= $h((string) $marketplaceListing['description']) ?>" data-app-icon="<?= $h($listingIcon) ?>" data-request-message="<?= $h($requestMessage) ?>">REQUEST</button>
+                                    <?php elseif (!$billingSnapshot['paid_apps']): ?>
+                                        <a class="button button-primary" href="?view=billing">Upgrade to purchase</a>
+                                        <p class="marketplace-upgrade-note">Paid applications aren’t included in your current membership.</p>
+                                    <?php else: ?>
+                                        <button class="button button-primary" type="button" data-billing-checkout data-purchase-type="app" data-item-key="<?= $h((string) $marketplaceListing['app_key']) ?>" data-interval="month">Purchase · $<?= number_format($listingPrice / 100, 2) ?>/mo</button>
+                                    <?php endif; ?>
+                                </aside>
+                            </div>
+                        </section>
+                    <?php elseif ($marketplaceError): ?>
+                        <section class="panel empty-state"><h1>AppZone listing unavailable</h1><p><?= $h($marketplaceError) ?></p><a class="button button-outline" href="?view=appzone">Return to AppZone</a></section>
+                    <?php else: ?>
+                        <section class="apps-page-heading">
+                            <div><p class="eyebrow">BIZCORE MARKETPLACE</p><h1>AppZone</h1><p class="welcome-subtitle">Discover independently listed tools for your workspace.</p></div>
+                        </section>
+                        <?php if ($marketplaceFeatured !== []): ?>
+                            <section class="appzone-featured-grid" aria-label="Featured applications">
+                                <?php foreach (array_values($marketplaceFeatured) as $featuredIndex => $featured): ?>
+                                    <?php $featuredPrice = (int) $featured['price_minor']; ?>
+                                    <article class="appzone-featured-banner <?= $featuredIndex === 1 ? 'is-orange' : 'is-blue' ?>">
+                                        <div class="appzone-featured-art"><span class="app-icon <?= $h((string) $featured['icon_key']) ?>"><?= $h(strtoupper(substr((string) $featured['name'], 0, 1))) ?></span><span class="appzone-featured-orbit"></span></div>
+                                        <div class="appzone-featured-copy"><span>FEATURED APP</span><h2><?= $h((string) $featured['name']) ?></h2><p><?= $h((string) $featured['description']) ?></p><strong><?= $featuredPrice === 0 ? 'Free' : '$' . number_format($featuredPrice / 100, 2) . ' / month' ?></strong><a class="button button-light" href="?view=appzone&amp;app=<?= rawurlencode((string) $featured['app_key']) ?>">View details</a></div>
+                                    </article>
+                                <?php endforeach; ?>
+                            </section>
+                        <?php endif; ?>
+                        <?php
+                            $marketplaceCategories = [
+                                '' => 'All Apps',
+                                'Productivity' => 'Productivity',
+                                'Business' => 'Business',
+                                'Communication' => 'Communication',
+                                'Finance' => 'Finance',
+                                'Utilities' => 'Utilities',
+                                'free' => 'Free Apps',
+                                'paid' => 'Paid Apps',
+                                'popular' => 'Popular Apps',
+                                'recent' => 'Recently Added',
+                            ];
+                            $marketCategory = (string) ($_GET['category'] ?? '');
+                            $marketSort = (string) ($_GET['sort'] ?? ($marketCategory === 'recent' ? 'newest' : 'popular'));
+                        ?>
+                        <form class="panel appzone-toolbar" method="get">
+                            <input type="hidden" name="view" value="appzone">
+                            <label>Search applications<input type="search" name="q" value="<?= $h((string) ($_GET['q'] ?? '')) ?>" placeholder="Search name, category, or developer"></label>
+                            <label>Category<select name="category"><?php foreach ($marketplaceCategories as $categoryKey => $categoryLabel): ?><option value="<?= $h($categoryKey) ?>" <?= $marketCategory === $categoryKey ? 'selected' : '' ?>><?= $h($categoryLabel) ?></option><?php endforeach; ?></select></label>
+                            <label>Sort by<select name="sort"><?php foreach (['popular' => 'Popularity', 'newest' => 'Recently added', 'rating' => 'Top rated', 'price_asc' => 'Price: low to high', 'price_desc' => 'Price: high to low'] as $sortKey => $sortLabel): ?><option value="<?= $h($sortKey) ?>" <?= $marketSort === $sortKey ? 'selected' : '' ?>><?= $h($sortLabel) ?></option><?php endforeach; ?></select></label>
+                            <button class="button button-primary" type="submit">Filter</button>
+                        </form>
+                        <section class="appzone-catalog-grid" aria-label="AppZone applications">
+                            <?php foreach ($marketplaceApplications as $marketApplication): ?>
+                                <?php $marketPrice = (int) $marketApplication['price_minor']; ?>
+                                <article class="panel appzone-card">
+                                    <div class="appzone-card-heading"><span class="app-icon <?= $h((string) $marketApplication['icon_key']) ?>"><?= $h(strtoupper(substr((string) $marketApplication['name'], 0, 1))) ?></span><span class="marketplace-demo-tag">DEMO LISTING</span></div>
+                                    <h2><?= $h((string) $marketApplication['name']) ?></h2><p><?= $h((string) $marketApplication['description']) ?></p>
+                                    <div class="appzone-card-meta"><span><?= $h((string) $marketApplication['category']) ?></span><span>by <?= $h((string) $marketApplication['developer']) ?></span></div>
+                                    <div class="appzone-card-rating"><?= number_format((float) $marketApplication['average_rating'], 1) ?> ★ <span>(<?= (int) $marketApplication['review_count'] ?>)</span><strong><?= $marketPrice === 0 ? 'Free' : '$' . number_format($marketPrice / 100, 2) . '/mo' ?></strong></div>
+                                    <a class="button button-outline" href="?view=appzone&amp;app=<?= rawurlencode((string) $marketApplication['app_key']) ?>">View Details</a>
+                                </article>
+                            <?php endforeach; ?>
+                            <?php if ($marketplaceApplications === []): ?><p class="empty-state appzone-empty">No approved AppZone listings match your filters.</p><?php endif; ?>
+                        </section>
+                    <?php endif; ?>
+                    <dialog class="app-request-dialog" id="app-request-dialog">
+                        <form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Close request dialog"><svg class="icon"><use href="#i-close"/></svg></button></form>
+                        <div class="app-request-dialog-heading"><span class="app-icon" data-request-app-icon>?</span><div><h2 data-request-app-name>Request an app</h2><p data-request-app-description></p></div></div>
+                        <form data-app-request-form>
+                            <input type="hidden" name="app_key">
+                            <label for="app-request-message">Message to your Host</label>
+                            <textarea id="app-request-message" name="request_message" rows="6" maxlength="2000" required></textarea>
+                            <p>Only your Host can purchase this subscription. You will not be charged.</p>
+                            <div class="app-request-dialog-actions"><a class="button button-outline" data-request-learn-more href="?view=appzone">Learn More</a><button class="button button-primary" type="submit">Send request</button></div>
+                        </form>
+                    </dialog>
+                <?php elseif ($currentView === 'team'): ?>
+                    <?php if (!$dashboard['is_host'] || !$teamData): ?>
+                        <section class="panel access-denied"><h1>Team Management</h1><p>Only the Host can view workspace members, invitations, seats, and permissions.</p></section>
+                    <?php else: ?>
+                        <section class="apps-page-heading"><div><p class="eyebrow">WORKSPACE ADMINISTRATION</p><h1>Team Management</h1><p class="welcome-subtitle">Invite members, manage access, and keep seats within your plan.</p></div><a class="button button-outline" href="?view=billing">Manage seats</a></section>
+                        <section class="panel team-seat-summary"><div><strong><?= (int) $teamData['occupied_seats'] ?> / <?= (int) $teamData['seat_limit'] ?></strong><span>occupied workspace seats, including pending invitations</span></div><div class="team-seat-meter"><span style="width:<?= min(100, (int) round($teamData['occupied_seats'] / max(1, $teamData['seat_limit']) * 100)) ?>%"></span></div><p><?= (int) $teamData['team_member_seats_remaining'] ?> Team Member seat(s) remain on <?= $h((string) $billingSnapshot['plan_name']) ?>, plus active seat add-ons.</p></section>
+                        <section class="panel team-invite-panel"><div><h2>Invite a Team Member</h2><p>Invitations expire after seven days and reserve an available seat.</p></div><form method="post" action="api.php" class="invite-form"><input type="hidden" name="csrf_token" value="<?= $h(bizcore_csrf_token()) ?>"><input type="hidden" name="action" value="team-invite"><input type="hidden" name="return_to" value="index.php?view=team"><label class="sr-only" for="team-invite-email">Team Member email</label><input id="team-invite-email" type="email" name="email" placeholder="name@example.com" required><button class="button button-primary" type="submit">Send invitation</button></form></section>
+                        <section class="panel team-list-panel"><div class="panel-heading"><div><h2>Pending invitations</h2><p>Resend to create a fresh, secure invitation link.</p></div></div>
+                            <?php foreach ($teamData['invitations'] as $invitation): ?><article class="team-invitation-row"><span><strong><?= $h((string) $invitation['email']) ?></strong><small>Expires <?= $h(date('M j, Y g:i A', strtotime($invitation['expires_at'] . ' UTC'))) ?> UTC</small></span><form method="post" action="api.php"><input type="hidden" name="csrf_token" value="<?= $h(bizcore_csrf_token()) ?>"><input type="hidden" name="action" value="team-invite"><input type="hidden" name="email" value="<?= $h((string) $invitation['email']) ?>"><input type="hidden" name="return_to" value="index.php?view=team"><button class="button button-outline" type="submit">Resend</button></form><button class="text-danger" type="button" data-team-invitation-cancel="<?= (int) $invitation['id'] ?>">Cancel</button></article><?php endforeach; ?>
+                            <?php if ($teamData['invitations'] === []): ?><p class="empty-state">No pending invitations.</p><?php endif; ?>
+                        </section>
+                        <section class="panel team-list-panel"><div class="panel-heading"><div><h2>Active Team Members</h2><p>Permissions take effect immediately across the workspace.</p></div></div>
+                            <?php foreach ($teamData['members'] as $member): ?>
+                                <?php $memberPermissions = json_decode((string) $member['permissions'], true); $memberPermissions = is_array($memberPermissions) ? $memberPermissions : []; ?>
+                                <article class="team-member-card">
+                                    <div class="team-member-heading"><span class="profile-avatar"><?= $h(strtoupper(substr((string) $member['first_name'], 0, 1) . substr((string) $member['last_name'], 0, 1))) ?></span><span><strong><?= $h(trim($member['first_name'] . ' ' . $member['last_name'])) ?></strong><small><?= $h((string) $member['email']) ?></small></span><button class="text-danger" type="button" data-team-member-remove="<?= (int) $member['id'] ?>">Remove member</button></div>
+                                    <form class="team-permission-form" data-team-permissions-form>
+                                        <input type="hidden" name="member_id" value="<?= (int) $member['id'] ?>">
+                                        <?php foreach (['storage' => 'Storage', 'calendar' => 'Calendar', 'apps' => 'Apps', 'documents' => 'Shared documents', 'collaboration' => 'Collaboration'] as $permissionKey => $permissionLabel): ?>
+                                            <label><input type="checkbox" name="permissions[<?= $h($permissionKey) ?>]" value="1" <?= !array_key_exists($permissionKey, $memberPermissions) || !empty($memberPermissions[$permissionKey]) ? 'checked' : '' ?>> <?= $h($permissionLabel) ?></label>
+                                        <?php endforeach; ?>
+                                        <button class="button button-outline" type="submit">Save permissions</button>
+                                    </form>
+                                </article>
+                            <?php endforeach; ?>
+                            <?php if ($teamData['members'] === []): ?><p class="empty-state">No active Team Members yet.</p><?php endif; ?>
+                        </section>
+                    <?php endif; ?>
+                <?php elseif ($currentView === 'billing'): ?>
+                    <?php if (!$dashboard['is_host']): ?>
+                        <section class="panel access-denied"><h1>Membership &amp; Billing</h1><p>Only the Host can view or change workspace membership, subscriptions, payment methods, and receipts.</p></section>
+                    <?php else: ?>
+                        <section class="apps-page-heading"><div><p class="eyebrow">BIZCORE MEMBERSHIPS</p><h1>Membership &amp; Billing</h1><p class="welcome-subtitle">Manage the plan, allowances, add-ons, and recurring app subscriptions for this workspace.</p></div></section>
+                        <?php if (($_GET['checkout'] ?? '') === 'processing'): ?><div class="flash-message flash-warning">Checkout returned. We’re waiting for Stripe’s signed confirmation; paid access is not granted by this redirect.</div><?php elseif (($_GET['checkout'] ?? '') === 'cancelled'): ?><div class="flash-message flash-warning">Checkout was cancelled. No purchase was recorded.</div><?php endif; ?>
+                        <?php if (!$stripeStatus = bizcore_billing_config()['configured']): ?><div class="flash-message flash-warning">Stripe test billing is not configured. Set private STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, and STRIPE_WEBHOOK_SECRET values, then complete test-mode checkout and webhook validation before production activation.</div><?php endif; ?>
+                        <section class="panel current-membership-card"><div><span class="eyebrow">CURRENT MEMBERSHIP</span><h2><?= $h((string) $billingSnapshot['plan_name']) ?><?= $billingSnapshot['trial_expired'] ? ' · Expired' : '' ?></h2><p><?= $billingSnapshot['trial_ends_at'] ? ($billingSnapshot['trial_expired'] ? 'Trial ended ' : 'Trial ends ') . $h(date('M j, Y', strtotime($billingSnapshot['trial_ends_at'] . ' UTC'))) : ($billingSnapshot['current_period_end'] ? 'Next billing date: ' . $h(date('M j, Y', strtotime($billingSnapshot['current_period_end'] . ' UTC'))) : 'No paid subscription is active.') ?></p></div><div class="current-allowance-grid"><span><strong><?= (int) $billingSnapshot['assistant_base_mb'] ?> base + <?= (int) $billingSnapshot['assistant_addon_mb'] ?> additional = <?= (int) $billingSnapshot['assistant_total_mb'] ?> MB</strong>Assistant allowance</span><span><strong><?= (int) $billingSnapshot['storage_base_gb'] ?> base + <?= (int) $billingSnapshot['storage_addon_gb'] ?> additional = <?= (int) $billingSnapshot['storage_total_gb'] ?> GB</strong>Storage allowance</span><span><strong><?= (int) $billingSnapshot['seat_total_limit'] ?> total</strong><?= (int) $billingSnapshot['seat_addon_count'] ?> add-on seats</span><span><strong><?= $billingSnapshot['white_label'] ? 'Included' : 'Not included' ?></strong>White label</span></div></section>
+                        <div class="billing-section-heading"><div><h2>Membership plans</h2><p>Recurring subscriptions. Yearly prices are billed once per year.</p></div><label>Billing cycle<select id="billing-interval"><option value="month">Monthly</option><option value="year">Yearly</option></select></label></div>
+                        <section class="membership-plan-grid">
+                            <?php foreach ($billingPlans as $plan): ?>
+                                <?php $planKey = (string) $plan['plan_key']; $planIsCurrent = $planKey === $billingSnapshot['plan_key']; ?>
+                                <article class="panel membership-plan-card <?= $planIsCurrent ? 'is-current' : '' ?>">
+                                    <?php if ($planIsCurrent): ?><span class="membership-current-badge">CURRENT PLAN</span><?php endif; ?>
+                                    <h3><?= $h((string) $plan['name']) ?></h3><div class="plan-price-month" data-month-price><?= $planKey === 'free_trial' ? '$0 <small>/ month</small>' : '$' . number_format((int) $plan['monthly_price_minor'] / 100, 2) . ' <small>/ month</small>' ?></div><div class="plan-price-year" data-year-price hidden><?= $plan['yearly_price_minor'] === null ? 'Not available yearly' : '$' . number_format((int) $plan['yearly_price_minor'] / 100, 2) . ' <small>/ year</small>' ?></div>
+                                    <ul><li><?= (int) $plan['assistant_allowance_mb'] ?> MB Assistant allowance</li><li><?= (int) $plan['storage_limit_gb'] ?> GB storage</li><li><?= (int) $plan['seat_limit'] ?> total seat<?= (int) $plan['seat_limit'] === 1 ? '' : 's' ?></li><li><?= !empty($plan['white_label']) ? 'White label included' : 'No white label' ?></li><li><?= $h((string) $plan['support_level'] === '24_hour' ? '24-hour support' : 'Limited support') ?></li><li><?= !empty($plan['paid_apps']) ? 'Paid AppZone apps included' : 'No paid apps' ?></li></ul>
+                                    <?php if ($planKey === 'free_trial'): ?><button class="button button-outline" type="button" disabled><?= $planIsCurrent ? 'Current plan' : '30-day trial' ?></button><?php elseif ($billingSnapshot['subscription_id'] !== null && $billingSnapshot['plan_key'] !== 'free_trial' && !$billingSnapshot['trial_expired']): ?><button class="button <?= $planIsCurrent ? 'button-outline' : 'button-primary' ?>" type="button" data-billing-change-plan data-item-key="<?= $h($planKey) ?>" data-interval="month" data-is-current-plan="<?= $planIsCurrent ? 'true' : 'false' ?>" data-current-interval="<?= $h((string) $billingSnapshot['billing_interval']) ?>" data-month-label="<?= $planIsCurrent ? 'Change billing' : '$' . number_format((int) $plan['monthly_price_minor'] / 100, 2) . '/mo' ?>" data-year-label="<?= $planIsCurrent ? 'Change billing' : '$' . number_format((int) $plan['yearly_price_minor'] / 100, 2) . '/yr' ?>" <?= $planIsCurrent && $billingSnapshot['billing_interval'] === 'month' ? 'disabled' : '' ?>><?= $planIsCurrent && $billingSnapshot['billing_interval'] === 'month' ? 'Current plan' : ($planIsCurrent ? 'Change billing' : 'Change plan') ?></button><?php elseif ($planIsCurrent): ?><button class="button button-outline" type="button" disabled>Current plan</button><?php else: ?><button class="button button-primary" type="button" data-billing-checkout data-purchase-type="plan" data-item-key="<?= $h($planKey) ?>" data-interval="month" data-month-label="$<?= number_format((int) $plan['monthly_price_minor'] / 100, 2) ?>/mo" data-year-label="$<?= number_format((int) $plan['yearly_price_minor'] / 100, 2) ?>/yr">Choose plan</button><?php endif; ?>
+                                </article>
+                            <?php endforeach; ?>
+                        </section>
+                        <section class="billing-addons-section">
+                            <div class="billing-section-heading"><div><h2>Membership add-ons</h2><p>Recurring allowance subscriptions. Add multiple packages where permitted.</p></div></div>
+                            <?php foreach (['seat' => 'Additional Team Seats', 'assistant_mb' => 'Assistant upgrades', 'storage_gb' => 'Storage upgrades'] as $addonKind => $addonHeading): ?>
+                                <div class="addon-group"><h3><?= $h($addonHeading) ?></h3><div class="addon-grid">
+                                    <?php foreach ($billingAddons as $addon): if ($addon['allowance_kind'] !== $addonKind) continue; ?>
+                                        <article class="panel addon-card"><div><strong><?= $h((string) $addon['name']) ?></strong><small><?= '$' . number_format((int) $addon['monthly_price_minor'] / 100, 2) ?>/mo · $<?= number_format((int) $addon['yearly_price_minor'] / 100, 2) ?>/yr</small></div><button class="button button-outline" type="button" data-billing-checkout data-purchase-type="addon" data-item-key="<?= $h((string) $addon['addon_key']) ?>" data-interval="month">Add</button></article>
+                                    <?php endforeach; ?>
+                                </div></div>
+                            <?php endforeach; ?>
+                        </section>
+                        <?php if ($billingSubscriptions !== [] || $billingAppSubscriptions !== []): ?>
+                            <section class="panel billing-active-subscriptions"><div class="panel-heading"><div><h2>Active subscriptions</h2><p>Canceling stops renewal at the end of the current billing period.</p></div><button class="button button-outline" type="button" data-billing-portal>Manage payment method, receipts, or plan</button></div>
+                                <?php foreach ($billingSubscriptions as $subscription): ?><article class="billing-subscription-row"><span><strong><?= $h((string) $subscription['plan_name']) ?><?= $subscription['item_keys'] ? ' · ' . $h((string) $subscription['item_keys']) : '' ?></strong><small><?= $h(ucfirst((string) $subscription['status'])) ?><?= $subscription['current_period_end'] ? ' · Renews ' . $h(date('M j, Y', strtotime($subscription['current_period_end'] . ' UTC'))) : '' ?><?= !empty($subscription['cancel_at_period_end']) ? ' · Cancellation scheduled' : '' ?></small></span><?php if (empty($subscription['cancel_at_period_end']) && $subscription['status'] === 'active'): ?><button class="text-danger" type="button" data-billing-cancel="<?= (int) $subscription['id'] ?>">Cancel at period end</button><?php endif; ?></article><?php endforeach; ?>
+                                <?php foreach ($billingAppSubscriptions as $subscription): ?><article class="billing-subscription-row"><span><strong><?= $h((string) $subscription['application_name']) ?></strong><small><?= $h(ucfirst((string) $subscription['status'])) ?> · $<?= number_format((int) $subscription['price_minor'] / 100, 2) ?>/month<?= $subscription['current_period_end'] ? ' · Renews ' . $h(date('M j, Y', strtotime($subscription['current_period_end'] . ' UTC'))) : '' ?></small></span><?php if (empty($subscription['cancel_at_period_end']) && $subscription['status'] === 'active'): ?><button class="text-danger" type="button" data-billing-app-cancel="<?= (int) $subscription['id'] ?>">Cancel at period end</button><?php endif; ?></article><?php endforeach; ?>
+                            </section>
+                        <?php endif; ?>
+                        <section class="panel billing-history"><div class="panel-heading"><div><h2>Billing history</h2><p>Payments and invoice receipts recorded from Stripe webhooks.</p></div></div>
+                            <?php foreach ($billingPayments as $payment): $paymentMetadata = json_decode((string) ($payment['metadata'] ?? ''), true); ?>
+                                <article class="billing-subscription-row"><span><strong><?= strtoupper($h((string) $payment['currency'])) ?> <?= number_format((int) $payment['amount_minor'] / 100, 2) ?></strong><small><?= $h(ucfirst((string) $payment['status'])) ?> · <?= $h(date('M j, Y g:i A', strtotime($payment['created_at'] . ' UTC'))) ?> UTC</small></span><?php if (is_array($paymentMetadata) && !empty($paymentMetadata['receipt_url'])): ?><a class="button button-outline" href="<?= $h((string) $paymentMetadata['receipt_url']) ?>" target="_blank" rel="noopener">View receipt</a><?php endif; ?></article>
+                            <?php endforeach; ?>
+                            <?php if ($billingPayments === []): ?><p class="empty-state">No Stripe payments have been recorded.</p><?php endif; ?>
+                        </section>
+                    <?php endif; ?>
+                <?php elseif ($currentView === 'apps' && !$canAccessApps): ?>
+                    <section class="panel access-denied"><h1>Apps access unavailable</h1><p>Your Host has disabled applications for this workspace account.</p></section>
                 <?php elseif ($currentView === 'apps'): ?>
                     <section class="apps-page-heading">
                         <div><p class="eyebrow">YOUR WORKSPACE</p><h1>Apps</h1><p class="welcome-subtitle">Open your installed tools or request more for this workspace.</p></div>
@@ -1073,7 +1372,34 @@ if (($_GET['action'] ?? '') === 'logout') {
                         }
                     ?>
                     <?php if ($launchedApp): ?><section class="panel app-launch-panel"><div class="app-icon <?= $h($launchedApp['icon_key']) ?>"><?= $h(strtoupper(substr($launchedApp['name'], 0, 1))) ?></div><div><h2><?= $h($launchedApp['name']) ?></h2><p><?= $h($launchedApp['description']) ?></p><small><?= $launchedApp['installation_id'] === null ? 'Install or request access from the catalog below.' : 'This is a demo catalog app; its full workflow is not part of this phase.' ?></small></div></section><?php endif; ?>
-                    <?php if ($pendingApplicationRequests !== []): ?><section class="panel app-request-panel"><div class="panel-heading"><div><h2>Application requests</h2><p>Review access requests from your workspace members.</p></div></div><?php foreach ($pendingApplicationRequests as $request): ?><article class="app-request-row"><span><strong><?= $h($request['application_name']) ?></strong><small><?= $h(trim($request['first_name'] . ' ' . $request['last_name'])) ?> · <?= $h($request['email']) ?></small></span><button type="button" class="button button-outline" data-app-review="<?= (int) $request['id'] ?>" data-decision="reject">Decline</button><button type="button" class="button button-primary" data-app-review="<?= (int) $request['id'] ?>" data-decision="approve">Approve</button></article><?php endforeach; ?></section><?php endif; ?>
+                    <?php if ($pendingApplicationRequests !== []): ?>
+                    <section class="panel app-request-panel" id="requests"><div class="panel-heading"><div><h2>Application purchase requests</h2><p>Only your Host account will be charged for a purchase.</p></div></div>
+                        <?php foreach ($pendingApplicationRequests as $request): ?>
+                            <article class="app-request-row app-request-detail-row">
+                                <span class="app-icon <?= $h((string) $request['icon_key']) ?>"><?= $h(strtoupper(substr((string) $request['application_name'], 0, 1))) ?></span>
+                                <div class="app-request-detail-copy">
+                                    <strong><?= $h(trim($request['first_name'] . ' ' . $request['last_name'])) ?> requested <a href="?view=appzone&amp;app=<?= rawurlencode((string) $request['app_key']) ?>"><?= $h((string) $request['application_name']) ?></a></strong>
+                                    <p><?= $h((string) $request['application_description']) ?></p>
+                                    <small><?= $h((string) $request['email']) ?> · $<?= number_format((int) $request['price_minor'] / 100, 2) ?> / month</small>
+                                    <blockquote><?= nl2br(str_replace(
+                                        $h((string) $request['application_name']),
+                                        '<a href="?view=appzone&amp;app=' . rawurlencode((string) $request['app_key']) . '">' . $h((string) $request['application_name']) . '</a>',
+                                        $h((string) $request['request_message'])
+                                    )) ?></blockquote>
+                                </div>
+                                <a class="button button-outline" href="?view=appzone&amp;app=<?= rawurlencode((string) $request['app_key']) ?>">Learn More</a>
+                                <?php if (!$billingSnapshot['paid_apps']): ?>
+                                    <a class="button button-primary" href="?view=billing">Upgrade to purchase</a>
+                                <?php elseif ($request['status'] === 'pending'): ?>
+                                    <button type="button" class="button button-primary" data-billing-checkout data-purchase-type="app" data-item-key="<?= $h((string) $request['app_key']) ?>" data-interval="month" data-request-id="<?= (int) $request['id'] ?>">Purchase · $<?= number_format((int) $request['price_minor'] / 100, 2) ?>/mo</button>
+                                    <button type="button" class="text-danger" data-app-review="<?= (int) $request['id'] ?>" data-decision="reject">Reject</button>
+                                <?php else: ?>
+                                    <span class="app-status">Checkout in progress</span>
+                                <?php endif; ?>
+                            </article>
+                        <?php endforeach; ?>
+                    </section>
+                    <?php endif; ?>
                     <section class="apps-toolbar panel">
                         <label class="app-search-box"><span>Search apps</span><input type="search" data-app-search placeholder="Search by name, category, or developer"></label>
                         <nav class="app-category-tabs" aria-label="Filter applications"><button type="button" class="is-selected" data-app-category="all">All apps</button><button type="button" data-app-category="Productivity">Productivity</button><button type="button" data-app-category="Project management">Project management</button><button type="button" data-app-category="Finance">Finance</button><button type="button" data-app-category="Sales">Sales</button><button type="button" data-app-category="Marketing">Marketing</button><button type="button" data-app-category="Communication">Communication</button><button type="button" data-app-category="Analytics">Analytics</button></nav>
@@ -1101,7 +1427,15 @@ if (($_GET['action'] ?? '') === 'logout') {
                                         <?php if ($dashboard['is_host']): ?><button type="button" class="button button-outline" data-app-settings="<?= $h($application['app_key']) ?>" data-settings="<?= $h(json_encode($appSettings ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) ?>">Settings</button><?php endif; ?>
                                         <?php if (empty($application['mandatory']) && $dashboard['is_host']): ?><button type="button" class="text-danger" data-app-uninstall="<?= $h($application['app_key']) ?>">Uninstall</button><?php endif; ?>
                                     <?php else: ?>
-                                        <button type="button" class="button button-outline" data-app-install="<?= $h($application['app_key']) ?>"><?= $dashboard['is_host'] ? 'Install' : 'Request access' ?></button>
+                                        <?php if ((int) $application['price_minor'] === 0): ?>
+                                            <button type="button" class="button button-outline" data-app-install="<?= $h($application['app_key']) ?>">Install free app</button>
+                                        <?php elseif (!$dashboard['is_host']): ?>
+                                            <a class="button button-outline" href="?view=appzone&amp;app=<?= rawurlencode((string) $application['app_key']) ?>">REQUEST</a>
+                                        <?php elseif (!$billingSnapshot['paid_apps']): ?>
+                                            <a class="button button-outline" href="?view=billing">Upgrade to purchase</a>
+                                        <?php else: ?>
+                                            <a class="button button-outline" href="?view=appzone&amp;app=<?= rawurlencode((string) $application['app_key']) ?>">Purchase</a>
+                                        <?php endif; ?>
                                     <?php endif; ?>
                                 </div>
                             </article>
@@ -1170,7 +1504,7 @@ if (($_GET['action'] ?? '') === 'logout') {
                     </section>
                 <?php elseif ($currentView === 'messages'): ?>
                     <section class="calendar-heading"><div><p class="eyebrow">WORKSPACE</p><h1>Messages</h1><p class="welcome-subtitle">Messages shared with active workspace members.</p></div><button class="button button-primary" type="button" data-new-type="message">New message</button></section>
-                    <section class="panel message-list"><?php if ($workspaceMessages === []): ?><p class="empty-state">No workspace messages yet.</p><?php else: ?><?php foreach ($workspaceMessages as $message): ?><article><h2><?= $h($message['subject']) ?></h2><p><?= nl2br($h($message['body'])) ?></p><small><?= $h(trim($message['first_name'] . ' ' . $message['last_name'])) ?> · <?= $h(date('M j, Y g:i A', strtotime($message['created_at'] . ' UTC'))) ?> UTC</small></article><?php endforeach; ?><?php endif; ?></section>
+                    <?php if ($workspaceMessagesError): ?><section class="panel access-denied"><p><?= $h($workspaceMessagesError) ?></p></section><?php else: ?><section class="panel message-list"><?php if ($workspaceMessages === []): ?><p class="empty-state">No workspace messages yet.</p><?php else: ?><?php foreach ($workspaceMessages as $message): ?><article><h2><?= $h($message['subject']) ?></h2><p><?= nl2br($h($message['body'])) ?></p><small><?= $h(trim($message['first_name'] . ' ' . $message['last_name'])) ?> · <?= $h(date('M j, Y g:i A', strtotime($message['created_at'] . ' UTC'))) ?> UTC</small></article><?php endforeach; ?><?php endif; ?></section><?php endif; ?>
                 <?php elseif ($currentView === 'storage'): ?>
                     <section class="calendar-heading storage-heading">
                         <div><p class="eyebrow">CLOUD STORAGE</p><h1><?= $h($storageView === 'drives' ? 'My Drives' : ($storageDrive['drive_name'] ?? 'Storage')) ?></h1><p class="welcome-subtitle">Private workspace files stored securely in Cloudflare R2.</p></div>

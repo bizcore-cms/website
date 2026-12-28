@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/notifications.php';
+require_once __DIR__ . '/billing.php';
+require_once __DIR__ . '/workspace.php';
 
 function bizcore_apps_workspace(int $userId): int
 {
@@ -23,6 +25,9 @@ function bizcore_apps_workspace(int $userId): int
 function bizcore_apps_catalog(int $userId): array
 {
     $workspaceId = bizcore_apps_workspace($userId);
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps')) {
+        return [];
+    }
     $statement = bizcore_database()->prepare(
         'SELECT a.*, i.id AS installation_id, i.settings_json, i.installed_at
          FROM applications a
@@ -40,6 +45,9 @@ function bizcore_apps_require_installed(int $userId, string $appKey): array
         throw new InvalidArgumentException('Choose a valid application.');
     }
     $workspaceId = bizcore_apps_workspace($userId);
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps')) {
+        throw new RuntimeException('Your Host has disabled AppZone access for this workspace account.');
+    }
     $statement = bizcore_database()->prepare(
         'SELECT a.*, i.id AS installation_id, i.settings_json
          FROM applications a JOIN application_installations i ON i.application_id = a.id
@@ -56,7 +64,13 @@ function bizcore_apps_require_installed(int $userId, string $appKey): array
 function bizcore_apps_install(int $userId, string $appKey): string
 {
     $workspaceId = bizcore_apps_workspace($userId);
-    $statement = bizcore_database()->prepare('SELECT id, mandatory, name FROM applications WHERE app_key = ? AND is_active = 1');
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps')) {
+        throw new RuntimeException('Your Host has disabled AppZone access for this workspace account.');
+    }
+    $statement = bizcore_database()->prepare(
+        'SELECT id, mandatory, name, price_minor, approved FROM applications
+         WHERE app_key = ? AND is_active = 1 AND (mandatory = 1 OR approved = 1)'
+    );
     $statement->execute([$appKey]);
     $application = $statement->fetch();
     if (!$application) {
@@ -66,57 +80,238 @@ function bizcore_apps_install(int $userId, string $appKey): string
         return 'installed';
     }
     if (!bizcore_user_has_permission($userId, 'billing.manage', $workspaceId)) {
-        $database = bizcore_database();
-        $database->beginTransaction();
-        try {
-            if ($database->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-                $database->prepare('SELECT id FROM workspaces WHERE id = ? FOR UPDATE')->execute([$workspaceId]);
-            }
-            $existing = $database->prepare(
-                'SELECT id FROM application_requests
-                 WHERE workspace_id = ? AND application_id = ? AND requested_by = ? AND status = "pending"'
-            );
-            $existing->execute([$workspaceId, (int) $application['id'], $userId]);
-            if ($existing->fetchColumn() !== false) {
-                $database->commit();
-                return 'requested';
-            }
-            $now = gmdate('Y-m-d H:i:s');
-            $database->prepare(
-                'INSERT INTO application_requests (workspace_id, application_id, requested_by, status, created_at, updated_at)
-                 VALUES (?, ?, ?, "pending", ?, ?)'
-            )->execute([$workspaceId, (int) $application['id'], $userId, $now, $now]);
-            $database->commit();
-        } catch (Throwable $exception) {
-            if ($database->inTransaction()) {
-                $database->rollBack();
-            }
-            throw $exception;
+        if ((int) $application['price_minor'] > 0) {
+            bizcore_apps_request($userId, $appKey);
+            return 'requested';
         }
-        $hosts = $database->prepare(
-            'SELECT user_id FROM workspace_members
-             WHERE workspace_id = ? AND role = "host" AND joined_at IS NOT NULL'
-        );
-        $hosts->execute([$workspaceId]);
-        foreach ($hosts->fetchAll(PDO::FETCH_COLUMN) as $hostId) {
-            bizcore_create_notification(
-                (int) $hostId,
-                'workspace',
-                'Application request',
-                'A team member requested ' . $application['name'] . '.',
-                'index.php?view=apps'
-            );
-        }
-        return 'requested';
+        bizcore_apps_install_free($userId, $workspaceId, (int) $application['id']);
+        return 'installed';
     }
+    if ((int) $application['price_minor'] > 0) {
+        throw new RuntimeException('Paid AppZone listings must be purchased from the AppZone detail page.');
+    }
+    bizcore_apps_install_free($userId, $workspaceId, (int) $application['id']);
+    return 'installed';
+}
+
+function bizcore_apps_install_free(int $userId, int $workspaceId, int $applicationId): void
+{
     $now = gmdate('Y-m-d H:i:s');
     $insert = bizcore_database()->prepare(
         'INSERT ' . (bizcore_database()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? 'IGNORE ' : 'OR IGNORE ')
         . 'INTO application_installations (workspace_id, application_id, installed_by, installed_at)
            VALUES (?, ?, ?, ?)'
     );
-    $insert->execute([$workspaceId, (int) $application['id'], $userId, $now]);
-    return 'installed';
+    $insert->execute([$workspaceId, $applicationId, $userId, $now]);
+}
+
+function bizcore_apps_request(int $userId, string $appKey, string $message = ''): int
+{
+    $workspaceId = bizcore_apps_workspace($userId);
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps')) {
+        throw new RuntimeException('Your Host has disabled AppZone access for this workspace account.');
+    }
+    if (bizcore_user_has_permission($userId, 'billing.manage', $workspaceId)) {
+        throw new RuntimeException('Hosts purchase paid applications directly from AppZone.');
+    }
+    $database = bizcore_database();
+    $applicationQuery = $database->prepare(
+        'SELECT id, app_key, name, price_minor FROM applications
+         WHERE app_key = ? AND mandatory = 0 AND is_active = 1 AND approved = 1'
+    );
+    $applicationQuery->execute([$appKey]);
+    $application = $applicationQuery->fetch();
+    if (!$application || (int) $application['price_minor'] < 1) {
+        throw new RuntimeException('Only paid AppZone applications can be requested from a Host.');
+    }
+    $requesterQuery = $database->prepare('SELECT first_name, last_name FROM users WHERE id = ?');
+    $requesterQuery->execute([$userId]);
+    $requester = $requesterQuery->fetch();
+    $hostQuery = $database->prepare(
+        'SELECT u.id, u.first_name FROM workspace_members wm JOIN users u ON u.id = wm.user_id
+         WHERE wm.workspace_id = ? AND wm.role = "host" AND wm.joined_at IS NOT NULL ORDER BY u.id LIMIT 1'
+    );
+    $hostQuery->execute([$workspaceId]);
+    $host = $hostQuery->fetch();
+    if (!$requester || !$host) {
+        throw new RuntimeException('The workspace Host could not be found.');
+    }
+    $message = trim($message);
+    if ($message === '') {
+        $message = 'Dear ' . trim((string) $host['first_name']) . ",\n\n"
+            . trim((string) $requester['first_name'] . ' ' . (string) $requester['last_name'])
+            . ' is requesting for you to take a look at ' . (string) $application['name'] . '.';
+    }
+    if (mb_strlen($message) > 2000) {
+        throw new InvalidArgumentException('Request messages must be 2,000 characters or fewer.');
+    }
+
+    $now = gmdate('Y-m-d H:i:s');
+    $database->beginTransaction();
+    try {
+        if ($database->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $database->prepare('SELECT id FROM workspaces WHERE id = ? FOR UPDATE')->execute([$workspaceId]);
+        }
+        $existing = $database->prepare(
+            'SELECT id FROM application_requests
+             WHERE workspace_id = ? AND application_id = ? AND requested_by = ? AND status IN ("pending", "checkout_pending")'
+        );
+        $existing->execute([$workspaceId, (int) $application['id'], $userId]);
+        $requestId = (int) $existing->fetchColumn();
+        if ($requestId > 0) {
+            $database->prepare(
+                'UPDATE application_requests SET request_message = ?, updated_at = ? WHERE id = ?'
+            )->execute([$message, $now, $requestId]);
+        } else {
+            $database->prepare(
+                'INSERT INTO application_requests
+                    (workspace_id, application_id, requested_by, status, request_message, created_at, updated_at)
+                 VALUES (?, ?, ?, "pending", ?, ?, ?)'
+            )->execute([$workspaceId, (int) $application['id'], $userId, $message, $now, $now]);
+            $requestId = (int) $database->lastInsertId();
+        }
+        $database->commit();
+    } catch (Throwable $exception) {
+        if ($database->inTransaction()) {
+            $database->rollBack();
+        }
+        throw $exception;
+    }
+
+    bizcore_create_notification(
+        (int) $host['id'],
+        'workspace',
+        'Application purchase request',
+        trim((string) $requester['first_name'] . ' ' . (string) $requester['last_name'])
+            . ' requested ' . $application['name'] . ' ($' . number_format((int) $application['price_minor'] / 100, 2) . ' / month).',
+        'index.php?view=apps#requests'
+    );
+    return $requestId;
+}
+
+function bizcore_apps_marketplace_catalog(array $filters = []): array
+{
+    $sql = 'SELECT a.*, COALESCE(r.average_rating, 0) AS average_rating, COALESCE(r.review_count, 0) AS review_count
+            FROM applications a
+            LEFT JOIN (
+                SELECT application_id, AVG(rating) AS average_rating, COUNT(*) AS review_count
+                FROM application_reviews GROUP BY application_id
+            ) r ON r.application_id = a.id
+            WHERE a.mandatory = 0 AND a.is_active = 1 AND a.approved = 1';
+    $parameters = [];
+    $category = trim((string) ($filters['category'] ?? ''));
+    if ($category !== '' && !in_array($category, ['free', 'paid', 'popular', 'recent'], true)) {
+        $sql .= ' AND a.category = ?';
+        $parameters[] = $category;
+    } elseif ($category === 'free') {
+        $sql .= ' AND a.price_minor = 0';
+    } elseif ($category === 'paid') {
+        $sql .= ' AND a.price_minor > 0';
+    }
+    $query = trim((string) ($filters['q'] ?? ''));
+    if ($query !== '') {
+        $sql .= ' AND (LOWER(a.name) LIKE ? OR LOWER(a.description) LIKE ? OR LOWER(a.category) LIKE ? OR LOWER(a.developer) LIKE ?)';
+        $needle = '%' . mb_strtolower($query) . '%';
+        array_push($parameters, $needle, $needle, $needle, $needle);
+    }
+    $sort = (string) ($filters['sort'] ?? ($category === 'recent' ? 'newest' : 'popular'));
+    $order = match ($sort) {
+        'price_asc' => 'a.price_minor ASC, a.name ASC',
+        'price_desc' => 'a.price_minor DESC, a.name ASC',
+        'newest' => 'a.created_at DESC, a.id DESC',
+        'rating' => 'average_rating DESC, review_count DESC, a.name ASC',
+        default => 'a.popularity DESC, a.name ASC',
+    };
+    $sql .= ' GROUP BY a.id ORDER BY ' . $order;
+    $statement = bizcore_database()->prepare($sql);
+    $statement->execute($parameters);
+    return $statement->fetchAll();
+}
+
+function bizcore_apps_marketplace_featured(): array
+{
+    $statement = bizcore_database()->prepare(
+        'SELECT a.* FROM application_advertisements ad JOIN applications a ON a.id = ad.application_id
+         WHERE ad.approved = 1 AND ad.active = 1 AND a.is_active = 1 AND a.approved = 1 AND a.mandatory = 0
+           AND (ad.starts_at IS NULL OR ad.starts_at <= ?) AND (ad.ends_at IS NULL OR ad.ends_at >= ?)
+         ORDER BY ad.id'
+    );
+    $now = gmdate('Y-m-d H:i:s');
+    $statement->execute([$now, $now]);
+    $advertisements = $statement->fetchAll();
+    if (count($advertisements) < 3) {
+        return array_slice($advertisements, 0, 2);
+    }
+    $offset = (int) (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('z');
+    $start = $offset % count($advertisements);
+    $rotated = array_merge(array_slice($advertisements, $start), array_slice($advertisements, 0, $start));
+    return array_slice($rotated, 0, 2);
+}
+
+function bizcore_apps_marketplace_listing(string $appKey): array
+{
+    $statement = bizcore_database()->prepare(
+        'SELECT a.*, COALESCE(r.average_rating, 0) AS average_rating, COALESCE(r.review_count, 0) AS review_count
+         FROM applications a
+         LEFT JOIN (
+            SELECT application_id, AVG(rating) AS average_rating, COUNT(*) AS review_count
+            FROM application_reviews GROUP BY application_id
+         ) r ON r.application_id = a.id
+         WHERE a.app_key = ? AND a.mandatory = 0 AND a.is_active = 1 AND a.approved = 1'
+    );
+    $statement->execute([$appKey]);
+    $application = $statement->fetch();
+    if (!$application) {
+        throw new RuntimeException('That AppZone listing is not available.');
+    }
+    $reviews = bizcore_database()->prepare(
+        'SELECT r.rating, r.review, r.created_at, u.first_name, u.last_name
+         FROM application_reviews r JOIN users u ON u.id = r.user_id
+         WHERE r.application_id = ? ORDER BY r.updated_at DESC, r.id DESC LIMIT 20'
+    );
+    $reviews->execute([(int) $application['id']]);
+    $application['reviews'] = $reviews->fetchAll();
+    $features = json_decode((string) ($application['features_json'] ?? '[]'), true);
+    $application['features'] = is_array($features) ? $features : [];
+    $screenshots = json_decode((string) ($application['screenshots_json'] ?? '[]'), true);
+    $application['screenshots'] = is_array($screenshots) ? $screenshots : [];
+    return $application;
+}
+
+function bizcore_apps_save_review(int $userId, string $appKey, int $rating, string $review): void
+{
+    if ($rating < 1 || $rating > 5 || mb_strlen(trim($review)) > 2000) {
+        throw new InvalidArgumentException('Choose a 1–5 star rating and a review under 2,000 characters.');
+    }
+    $workspaceId = bizcore_apps_workspace($userId);
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps')) {
+        throw new RuntimeException('Your Host has disabled AppZone access for this workspace account.');
+    }
+    $application = bizcore_database()->prepare(
+        'SELECT id FROM applications WHERE app_key = ? AND mandatory = 0 AND is_active = 1 AND approved = 1'
+    );
+    $application->execute([$appKey]);
+    $applicationId = (int) $application->fetchColumn();
+    if ($applicationId < 1) {
+        throw new RuntimeException('That AppZone listing is not available.');
+    }
+    $installed = bizcore_database()->prepare(
+        'SELECT 1 FROM application_installations WHERE workspace_id = ? AND application_id = ?'
+    );
+    $installed->execute([$workspaceId, $applicationId]);
+    if (!$installed->fetchColumn()) {
+        throw new RuntimeException('Install the application before rating it.');
+    }
+    $database = bizcore_database();
+    $now = gmdate('Y-m-d H:i:s');
+    $upsert = $database->prepare(
+        $database->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'INSERT INTO application_reviews (application_id, user_id, rating, review, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE rating = VALUES(rating), review = VALUES(review), updated_at = VALUES(updated_at)'
+            : 'INSERT INTO application_reviews (application_id, user_id, rating, review, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(application_id, user_id) DO UPDATE SET rating = excluded.rating, review = excluded.review, updated_at = excluded.updated_at'
+    );
+    $upsert->execute([$applicationId, $userId, $rating, trim($review), $now, $now]);
 }
 
 function bizcore_apps_pending_requests(int $userId): array
@@ -126,12 +321,13 @@ function bizcore_apps_pending_requests(int $userId): array
         return [];
     }
     $statement = bizcore_database()->prepare(
-        'SELECT r.id, r.created_at, a.name AS application_name, a.app_key,
+        'SELECT r.id, r.created_at, r.status, r.request_message, a.name AS application_name, a.app_key,
+                a.description AS application_description, a.icon_key, a.price_minor,
                 u.first_name, u.last_name, u.email
          FROM application_requests r
          JOIN applications a ON a.id = r.application_id
          JOIN users u ON u.id = r.requested_by
-         WHERE r.workspace_id = ? AND r.status = "pending"
+         WHERE r.workspace_id = ? AND r.status IN ("pending", "checkout_pending")
          ORDER BY r.created_at, r.id'
     );
     $statement->execute([$workspaceId]);
@@ -154,20 +350,27 @@ function bizcore_apps_review_request(int $userId, int $requestId, string $decisi
             $database->prepare('SELECT id FROM workspaces WHERE id = ? FOR UPDATE')->execute([$workspaceId]);
         }
         $request = $database->prepare(
-            'SELECT r.application_id, r.requested_by, a.name AS application_name
+            'SELECT r.application_id, r.requested_by, r.status, a.name AS application_name, a.price_minor
              FROM application_requests r JOIN applications a ON a.id = r.application_id
-             WHERE r.id = ? AND r.workspace_id = ? AND r.status = "pending"'
+             WHERE r.id = ? AND r.workspace_id = ? AND r.status IN ("pending", "checkout_pending")'
         );
         $request->execute([$requestId, $workspaceId]);
         $requestData = $request->fetch();
         if (!$requestData) {
             throw new RuntimeException('That application request is no longer pending.');
         }
+        if ($requestData['status'] === 'checkout_pending') {
+            throw new RuntimeException('This request has an active Stripe checkout. Wait for it to finish or expire before changing the request.');
+        }
+        if ($decision === 'approve' && (int) $requestData['price_minor'] > 0) {
+            throw new RuntimeException('Paid AppZone apps are enabled only after Stripe confirms the Host purchase.');
+        }
+        $now = gmdate('Y-m-d H:i:s');
         $update = $database->prepare(
-            'UPDATE application_requests SET status = ?, updated_at = ?
-             WHERE id = ? AND workspace_id = ? AND status = "pending"'
+            'UPDATE application_requests SET status = ?, reviewed_at = ?, updated_at = ?
+             WHERE id = ? AND workspace_id = ? AND status IN ("pending", "checkout_pending")'
         );
-        $update->execute([$decision === 'approve' ? 'approved' : 'rejected', gmdate('Y-m-d H:i:s'), $requestId, $workspaceId]);
+        $update->execute([$decision === 'approve' ? 'approved' : 'rejected', $now, $now, $requestId, $workspaceId]);
         if ($update->rowCount() !== 1) {
             throw new RuntimeException('That application request is no longer pending.');
         }
@@ -198,6 +401,9 @@ function bizcore_apps_review_request(int $userId, int $requestId, string $decisi
 function bizcore_apps_uninstall(int $userId, string $appKey): void
 {
     $workspaceId = bizcore_apps_workspace($userId);
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps')) {
+        throw new RuntimeException('Your Host has disabled AppZone access for this workspace account.');
+    }
     $statement = bizcore_database()->prepare('SELECT id, mandatory FROM applications WHERE app_key = ? AND is_active = 1');
     $statement->execute([$appKey]);
     $application = $statement->fetch();
@@ -209,6 +415,14 @@ function bizcore_apps_uninstall(int $userId, string $appKey): void
     }
     if (!bizcore_user_has_permission($userId, 'billing.manage', $workspaceId)) {
         throw new RuntimeException('Only a Host can manage workspace applications.');
+    }
+    $activeSubscription = bizcore_database()->prepare(
+        'SELECT 1 FROM application_subscriptions
+         WHERE workspace_id = ? AND application_id = ? AND status IN ("active", "trialing", "past_due")'
+    );
+    $activeSubscription->execute([$workspaceId, (int) $application['id']]);
+    if ($activeSubscription->fetchColumn()) {
+        throw new RuntimeException('Cancel the AppZone subscription and wait until it ends before uninstalling this application.');
     }
     bizcore_database()->prepare(
         'DELETE FROM application_installations WHERE workspace_id = ? AND application_id = ?'
@@ -248,8 +462,17 @@ function bizcore_apps_document_type(string $type): string
     };
 }
 
+function bizcore_apps_require_document_access(int $userId): void
+{
+    $workspaceId = bizcore_apps_workspace($userId);
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, 'documents')) {
+        throw new RuntimeException('Your Host has disabled shared document access for this workspace account.');
+    }
+}
+
 function bizcore_apps_documents(int $userId, string $type, string $search = ''): array
 {
+    bizcore_apps_require_document_access($userId);
     $appKey = bizcore_apps_document_type($type);
     $application = bizcore_apps_require_installed($userId, $appKey);
     $workspaceId = bizcore_apps_workspace($userId);
@@ -269,6 +492,7 @@ function bizcore_apps_documents(int $userId, string $type, string $search = ''):
 
 function bizcore_apps_document(int $userId, int $documentId): array
 {
+    bizcore_apps_require_document_access($userId);
     $workspaceId = bizcore_apps_workspace($userId);
     $statement = bizcore_database()->prepare(
         'SELECT * FROM workspace_documents
@@ -285,6 +509,7 @@ function bizcore_apps_document(int $userId, int $documentId): array
 
 function bizcore_apps_create_document(int $userId, string $type, string $title = ''): int
 {
+    bizcore_apps_require_document_access($userId);
     bizcore_apps_require_installed($userId, bizcore_apps_document_type($type));
     $title = trim($title) ?: match ($type) {
         'document' => 'Untitled document',
@@ -374,6 +599,7 @@ function bizcore_apps_save_document(
     string $category = '',
     ?bool $favorite = null
 ): void {
+    bizcore_apps_require_document_access($userId);
     $document = bizcore_apps_document($userId, $documentId);
     $title = trim($title);
     if ($title === '' || mb_strlen($title) > 180) {
@@ -439,6 +665,7 @@ function bizcore_apps_decode_workbook(string $content): array
 
 function bizcore_apps_delete_document(int $userId, int $documentId): void
 {
+    bizcore_apps_require_document_access($userId);
     bizcore_apps_document($userId, $documentId);
     bizcore_database()->prepare(
         'UPDATE workspace_documents SET deleted_at = ?, updated_at = ?
@@ -448,6 +675,7 @@ function bizcore_apps_delete_document(int $userId, int $documentId): void
 
 function bizcore_apps_toggle_favorite(int $userId, int $documentId): bool
 {
+    bizcore_apps_require_document_access($userId);
     $document = bizcore_apps_document($userId, $documentId);
     $favorite = empty($document['is_favorite']);
     bizcore_database()->prepare(

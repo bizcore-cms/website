@@ -55,17 +55,35 @@ if ($action === 'attachment-download' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         http_response_code(404);
         exit('Attachment not found.');
     }
-    $path = __DIR__ . '/private/event-attachments/' . (int) $attachment['event_id'] . '-' . $attachment['stored_name'];
-    if (!is_file($path) || !is_readable($path)) {
-        http_response_code(404);
-        exit('Attachment not found.');
+    if (($attachment['storage_backend'] ?? 'local') === 'r2') {
+        try {
+            $contents = bizcore_storage_read_user_asset(
+                (int) $attachment['uploaded_by'],
+                'calendar-events/' . (int) $attachment['event_id'] . '/' . $attachment['stored_name']
+            );
+        } catch (RuntimeException $exception) {
+            error_log('BIZCORE event attachment R2 read failed: ' . $exception->getMessage());
+            http_response_code(404);
+            exit('Attachment not found.');
+        }
+    } else {
+        $path = __DIR__ . '/private/event-attachments/' . (int) $attachment['event_id'] . '-' . $attachment['stored_name'];
+        if (!is_file($path) || !is_readable($path)) {
+            http_response_code(404);
+            exit('Attachment not found.');
+        }
+        $contents = file_get_contents($path);
+        if ($contents === false) {
+            http_response_code(404);
+            exit('Attachment not found.');
+        }
     }
     header('Content-Type: ' . $attachment['mime_type']);
-    header('Content-Length: ' . (int) $attachment['size_bytes']);
+    header('Content-Length: ' . strlen($contents));
     header('Content-Disposition: attachment; filename*=UTF-8\'\'' . rawurlencode($attachment['original_name']));
     header('X-Content-Type-Options: nosniff');
     header('Cache-Control: private, no-store');
-    readfile($path);
+    echo $contents;
     exit;
 }
 
@@ -78,7 +96,11 @@ if ($action === 'file-download' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     );
     $statement->execute([$userId, $fileId ?: 0]);
     $file = $statement->fetch();
-    if (!$file || !preg_match('/^[a-f0-9]{32}$/', (string) $file['storage_path'])) {
+    if (!$file || !bizcore_workspace_feature_allowed($userId, (int) $file['workspace_id'], 'storage')) {
+        http_response_code(404);
+        exit('File not found.');
+    }
+    if (!preg_match('/^[a-f0-9]{32}$/', (string) $file['storage_path'])) {
         if ($file && ($file['storage_backend'] ?? '') === 'r2') {
             try {
                 header('Location: ' . bizcore_storage_presigned_download($userId, (int) $file['id']), true, 302);
@@ -160,12 +182,20 @@ if ($action === 'storage-file-shares' && $_SERVER['REQUEST_METHOD'] === 'GET') {
 if ($action === 'assistant-attachment-download' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     try {
         [$attachment, $path] = bizcore_assistant_attachment_path($userId, (int) ($_GET['id'] ?? 0));
+        if (($attachment['storage_backend'] ?? 'local') === 'r2') {
+            $contents = bizcore_storage_read_user_asset($userId, $path);
+        } else {
+            $contents = file_get_contents($path);
+            if ($contents === false) {
+                throw new RuntimeException('That attachment is no longer available.');
+            }
+        }
         header('Content-Type: ' . $attachment['mime_type']);
-        header('Content-Length: ' . (int) $attachment['size_bytes']);
+        header('Content-Length: ' . strlen($contents));
         header('Content-Disposition: attachment; filename*=UTF-8\'\'' . rawurlencode($attachment['original_name']));
         header('X-Content-Type-Options: nosniff');
         header('Cache-Control: private, no-store');
-        readfile($path);
+        echo $contents;
         exit;
     } catch (RuntimeException) {
         http_response_code(404);
@@ -255,6 +285,16 @@ $applicationActions = [
     'apps-uninstall',
     'apps-settings',
     'apps-review-request',
+    'apps-request',
+    'apps-review-save',
+    'billing-checkout',
+    'billing-plan-change',
+    'billing-portal',
+    'billing-cancel',
+    'billing-app-cancel',
+    'team-member-permissions',
+    'team-member-remove',
+    'team-invitation-cancel',
     'app-document-create',
     'app-document-save',
     'app-document-delete',
@@ -289,6 +329,65 @@ if (in_array($action, $applicationActions, true) && $_SERVER['REQUEST_METHOD'] =
                     (int) ($_POST['request_id'] ?? 0),
                     (string) ($_POST['decision'] ?? '')
                 );
+                return ['ok' => true];
+            })(),
+            'apps-request' => ['request_id' => bizcore_apps_request(
+                $userId,
+                (string) ($_POST['app_key'] ?? ''),
+                (string) ($_POST['request_message'] ?? '')
+            )],
+            'apps-review-save' => (static function () use ($userId): array {
+                bizcore_apps_save_review(
+                    $userId,
+                    (string) ($_POST['app_key'] ?? ''),
+                    (int) ($_POST['rating'] ?? 0),
+                    (string) ($_POST['review'] ?? '')
+                );
+                return ['ok' => true];
+            })(),
+            'billing-checkout' => ['checkout_url' => bizcore_billing_checkout(
+                $userId,
+                (string) ($_POST['purchase_type'] ?? ''),
+                (string) ($_POST['item_key'] ?? ''),
+                (string) ($_POST['interval'] ?? 'month'),
+                (int) ($_POST['request_id'] ?? 0)
+            )],
+            'billing-plan-change' => (static function () use ($userId): array {
+                bizcore_billing_change_plan(
+                    $userId,
+                    (string) ($_POST['plan_key'] ?? ''),
+                    (string) ($_POST['interval'] ?? 'month')
+                );
+                return ['ok' => true];
+            })(),
+            'billing-portal' => ['portal_url' => bizcore_billing_portal($userId)],
+            'billing-cancel' => (static function () use ($userId): array {
+                bizcore_billing_cancel_subscription($userId, (int) ($_POST['subscription_id'] ?? 0));
+                return ['ok' => true];
+            })(),
+            'billing-app-cancel' => (static function () use ($userId): array {
+                bizcore_billing_cancel_application_subscription($userId, (int) ($_POST['subscription_id'] ?? 0));
+                return ['ok' => true];
+            })(),
+            'team-member-permissions' => (static function () use ($userId): array {
+                $permissions = $_POST['permissions'] ?? [];
+                bizcore_workspace_update_member_permissions(
+                    $userId,
+                    (int) ($_POST['member_id'] ?? 0),
+                    is_array($permissions) ? $permissions : []
+                );
+                return ['ok' => true];
+            })(),
+            'team-member-remove' => (static function () use ($userId): array {
+                bizcore_workspace_remove_member($userId, (int) ($_POST['member_id'] ?? 0));
+                return ['ok' => true];
+            })(),
+            'team-invitation-cancel' => (static function () use ($userId): array {
+                $workspaceId = bizcore_billing_workspace($userId);
+                bizcore_billing_require_host($userId, $workspaceId);
+                bizcore_database()->prepare(
+                    'DELETE FROM invitations WHERE id = ? AND workspace_id = ? AND accepted_at IS NULL'
+                )->execute([(int) ($_POST['invitation_id'] ?? 0), $workspaceId]);
                 return ['ok' => true];
             })(),
             'app-document-create' => ['document_id' => bizcore_apps_create_document(
@@ -578,6 +677,9 @@ try {
                 if (!in_array($mime, $allowed, true) || !is_uploaded_file((string) $upload['tmp_name'])) {
                     throw new InvalidArgumentException('That attachment type is not supported.');
                 }
+                if (!bizcore_r2_is_configured()) {
+                    throw new RuntimeException('Configure Cloudflare R2 before adding event attachments.');
+                }
             }
             $eventId = bizcore_save_calendar_event($userId, $_POST);
             $returnDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($_GET['date'] ?? ''))
@@ -587,27 +689,27 @@ try {
             $_POST['error_return_to'] = 'index.php?view=calendar&calendar=' . (int) ($_POST['calendar_id'] ?? 0)
                 . '&date=' . rawurlencode($returnDate) . '&event=' . $eventId;
             if (is_array($upload) && (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-                $directory = __DIR__ . '/private/event-attachments';
-                if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
-                    throw new RuntimeException('The event was saved, but its private attachment directory could not be created.');
-                }
                 $storedName = bin2hex(random_bytes(16));
-                $storedPath = $directory . '/' . $eventId . '-' . $storedName;
-                if (!move_uploaded_file((string) $upload['tmp_name'], $storedPath)) {
-                    throw new RuntimeException('The event was saved, but its attachment could not be stored. Open the event and try again.');
+                $contents = file_get_contents((string) $upload['tmp_name']);
+                if ($contents === false) {
+                    throw new RuntimeException('The event was saved, but its attachment could not be read.');
                 }
+                $assetPath = 'calendar-events/' . $eventId . '/' . $storedName;
+                bizcore_storage_store_user_asset($userId, $assetPath, $contents, (string) $mime);
                 $originalName = basename((string) $upload['name']);
                 $originalName = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $originalName) ?: '');
                 $originalName = mb_substr($originalName ?: 'attachment', 0, 255);
                 try {
                     bizcore_database()->prepare(
                         'INSERT INTO event_attachments
-                            (event_id, uploaded_by, original_name, stored_name, mime_type, size_bytes, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?)'
+                            (event_id, uploaded_by, original_name, stored_name, mime_type, size_bytes, storage_backend, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, "r2", ?)'
                     )->execute([$eventId, $userId, $originalName, $storedName, (string) $mime, (int) $upload['size'], gmdate('Y-m-d H:i:s')]);
                 } catch (Throwable $exception) {
-                    if (is_file($storedPath) && !unlink($storedPath)) {
-                        error_log('BIZCORE could not remove an unregistered event attachment.');
+                    try {
+                        bizcore_storage_delete_user_asset($userId, $assetPath);
+                    } catch (Throwable $cleanupException) {
+                        error_log('BIZCORE could not remove an unregistered R2 event attachment.');
                     }
                     throw $exception;
                 }

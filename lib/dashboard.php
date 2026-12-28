@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/calendar.php';
 require_once __DIR__ . '/notifications.php';
+require_once __DIR__ . '/workspace.php';
 
 function bizcore_log_workspace_activity(int $userId, int $workspaceId, string $action, string $entityType, int $entityId): void
 {
@@ -26,37 +27,72 @@ function bizcore_dashboard_data(array $user): array
     }
 
     $database = bizcore_database();
+    $membership = $database->prepare(
+        'SELECT 1 FROM workspace_members
+         WHERE workspace_id = ? AND user_id = ? AND joined_at IS NOT NULL'
+    );
+    $membership->execute([$workspaceId, $userId]);
+    if (!$membership->fetchColumn()) {
+        return [
+            'workspace_id' => 0, 'is_host' => false, 'storage_bytes' => 0, 'file_count' => 0,
+            'event_count' => 0, 'app_count' => 0, 'team_count' => 0, 'pending_requests' => 0,
+            'files' => [], 'events' => [], 'activity' => [], 'projects' => [], 'applications' => [],
+        ];
+    }
     $isHost = bizcore_user_has_permission($userId, 'billing.manage', $workspaceId);
-    $statement = $database->prepare('SELECT COALESCE(SUM(size_bytes), 0) FROM files WHERE workspace_id = ?');
-    $statement->execute([$workspaceId]);
-    $storageBytes = (int) $statement->fetchColumn();
-    $versionStatement = $database->prepare(
-        'SELECT COALESCE(SUM(v.size_bytes), 0)
-         FROM storage_file_versions v JOIN files f ON f.id = v.file_id
-         WHERE f.workspace_id = ? AND v.object_key <> f.storage_path'
-    );
-    $versionStatement->execute([$workspaceId]);
-    $storageBytes += (int) $versionStatement->fetchColumn();
-    $statement = $database->prepare('SELECT COUNT(*) FROM files WHERE workspace_id = ? AND deleted_at IS NULL');
-    $statement->execute([$workspaceId]);
-    $fileCount = (int) $statement->fetchColumn();
-    $statement = $database->prepare('SELECT COUNT(*) FROM application_installations WHERE workspace_id = ?');
-    $statement->execute([$workspaceId]);
-    $appCount = (int) $statement->fetchColumn();
-    $statement = $database->prepare('SELECT COUNT(DISTINCT user_id) FROM workspace_members WHERE workspace_id = ? AND role = "team_member" AND joined_at IS NOT NULL');
-    $statement->execute([$workspaceId]);
-    $teamCount = (int) $statement->fetchColumn();
-    $statement = $database->prepare('SELECT COUNT(*) FROM application_requests WHERE workspace_id = ? AND status = "pending"');
-    $statement->execute([$workspaceId]);
-    $pendingRequests = (int) $statement->fetchColumn();
+    $canUseStorage = bizcore_workspace_feature_allowed($userId, $workspaceId, 'storage');
+    $canUseApps = bizcore_workspace_feature_allowed($userId, $workspaceId, 'apps');
+    $canCollaborate = bizcore_workspace_feature_allowed($userId, $workspaceId, 'collaboration');
+    $storageBytes = 0;
+    $fileCount = 0;
+    $files = [];
+    if ($canUseStorage) {
+        $statement = $database->prepare('SELECT COALESCE(SUM(size_bytes), 0) FROM files WHERE workspace_id = ?');
+        $statement->execute([$workspaceId]);
+        $storageBytes = (int) $statement->fetchColumn();
+        $versionStatement = $database->prepare(
+            'SELECT COALESCE(SUM(v.size_bytes), 0)
+             FROM storage_file_versions v JOIN files f ON f.id = v.file_id
+             WHERE f.workspace_id = ? AND v.object_key <> f.storage_path'
+        );
+        $versionStatement->execute([$workspaceId]);
+        $storageBytes += (int) $versionStatement->fetchColumn();
+        $statement = $database->prepare('SELECT COUNT(*) FROM files WHERE workspace_id = ? AND deleted_at IS NULL');
+        $statement->execute([$workspaceId]);
+        $fileCount = (int) $statement->fetchColumn();
+        $fileStatement = $database->prepare(
+            'SELECT id, name, mime_type, size_bytes, storage_path, updated_at
+             FROM files WHERE workspace_id = ? AND deleted_at IS NULL
+             ORDER BY updated_at DESC, id DESC LIMIT 8'
+        );
+        $fileStatement->execute([$workspaceId]);
+        $files = $fileStatement->fetchAll();
+    }
 
-    $fileStatement = $database->prepare(
-        'SELECT id, name, mime_type, size_bytes, storage_path, updated_at
-         FROM files WHERE workspace_id = ? AND deleted_at IS NULL
-         ORDER BY updated_at DESC, id DESC LIMIT 8'
-    );
-    $fileStatement->execute([$workspaceId]);
-    $files = $fileStatement->fetchAll();
+    $appCount = 0;
+    $applications = [];
+    if ($canUseApps) {
+        $statement = $database->prepare('SELECT COUNT(*) FROM application_installations WHERE workspace_id = ?');
+        $statement->execute([$workspaceId]);
+        $appCount = (int) $statement->fetchColumn();
+        $applicationStatement = $database->prepare(
+            'SELECT a.app_key, a.name FROM application_installations i
+             JOIN applications a ON a.id = i.application_id
+             WHERE i.workspace_id = ? ORDER BY a.name'
+        );
+        $applicationStatement->execute([$workspaceId]);
+        $applications = $applicationStatement->fetchAll();
+    }
+    $teamCount = 0;
+    $pendingRequests = 0;
+    if ($isHost) {
+        $statement = $database->prepare('SELECT COUNT(DISTINCT user_id) FROM workspace_members WHERE workspace_id = ? AND role = "team_member" AND joined_at IS NOT NULL');
+        $statement->execute([$workspaceId]);
+        $teamCount = (int) $statement->fetchColumn();
+        $statement = $database->prepare('SELECT COUNT(*) FROM application_requests WHERE workspace_id = ? AND status = "pending"');
+        $statement->execute([$workspaceId]);
+        $pendingRequests = (int) $statement->fetchColumn();
+    }
 
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
     $weekEnd = $now->modify('+7 days');
@@ -68,26 +104,24 @@ function bizcore_dashboard_data(array $user): array
     $eventCount = count($events);
     $events = array_slice($events, 0, 5);
 
-    $applicationStatement = $database->prepare(
-        'SELECT a.app_key, a.name FROM application_installations i
-         JOIN applications a ON a.id = i.application_id
-         WHERE i.workspace_id = ? ORDER BY a.name'
-    );
-    $applicationStatement->execute([$workspaceId]);
-    $applications = $applicationStatement->fetchAll();
-
-    $projectStatement = $database->prepare(
-        'SELECT id, name, updated_at FROM workspace_projects WHERE workspace_id = ? ORDER BY updated_at DESC, id DESC LIMIT 20'
-    );
-    $projectStatement->execute([$workspaceId]);
-    $projects = $projectStatement->fetchAll();
-
-    $activityStatement = $database->prepare(
-        'SELECT a.action, a.entity_type, a.created_at, u.first_name, u.last_name
-         FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id
-         WHERE a.workspace_id = ? ORDER BY a.created_at DESC, a.id DESC LIMIT 8'
-    );
-    $activityStatement->execute([$workspaceId]);
+    $projects = [];
+    $activity = [];
+    if ($canCollaborate) {
+        $projectStatement = $database->prepare(
+            'SELECT id, name, updated_at FROM workspace_projects WHERE workspace_id = ? ORDER BY updated_at DESC, id DESC LIMIT 20'
+        );
+        $projectStatement->execute([$workspaceId]);
+        $projects = $projectStatement->fetchAll();
+    }
+    if ($isHost) {
+        $activityStatement = $database->prepare(
+            'SELECT a.action, a.entity_type, a.created_at, u.first_name, u.last_name
+             FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id
+             WHERE a.workspace_id = ? ORDER BY a.created_at DESC, a.id DESC LIMIT 8'
+        );
+        $activityStatement->execute([$workspaceId]);
+        $activity = $activityStatement->fetchAll();
+    }
 
     return [
         'workspace_id' => $workspaceId,
@@ -100,7 +134,7 @@ function bizcore_dashboard_data(array $user): array
         'pending_requests' => $pendingRequests,
         'files' => $files,
         'events' => $events,
-        'activity' => $activityStatement->fetchAll(),
+        'activity' => $activity,
         'projects' => $projects,
         'applications' => $applications,
     ];
@@ -114,6 +148,18 @@ function bizcore_create_workspace_resource(int $userId, string $type, array $inp
     $workspaceId = (int) $userStatement->fetchColumn();
     if ($workspaceId < 1) {
         throw new RuntimeException('An active workspace is required to create this item.');
+    }
+    $feature = match ($type) {
+        'project', 'message' => 'collaboration',
+        'file', 'folder' => 'storage',
+        'document', 'spreadsheet', 'note' => 'documents',
+        default => null,
+    };
+    if ($feature === null) {
+        throw new InvalidArgumentException('Unsupported workspace item type.');
+    }
+    if (!bizcore_workspace_feature_allowed($userId, $workspaceId, $feature)) {
+        throw new RuntimeException('Your Host has disabled this workspace feature for your account.');
     }
     $name = trim((string) ($input['name'] ?? ''));
     $now = gmdate('Y-m-d H:i:s');

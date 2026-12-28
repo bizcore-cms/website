@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/workspace.php';
 use Aws\S3\S3Client;
 
 require_once __DIR__ . '/notifications.php';
@@ -80,6 +81,135 @@ function bizcore_r2_bucket(): string
     return (string) bizcore_r2_configuration()['bucket'];
 }
 
+function bizcore_r2_user_prefix(string $username): string
+{
+    if (!preg_match('/^[A-Za-z0-9_-]{1,80}$/', $username)) {
+        throw new InvalidArgumentException('That user storage namespace is invalid.');
+    }
+    return 'users/' . $username . '/';
+}
+
+function bizcore_r2_drive_files_prefix(string $username, string $driveName): string
+{
+    if (!preg_match('/^[A-Za-z0-9_-]{1,100}$/', $driveName)) {
+        throw new InvalidArgumentException('That storage drive namespace is invalid.');
+    }
+    return bizcore_r2_user_prefix($username) . 'drives/' . $driveName . '/files/';
+}
+
+function bizcore_r2_user_asset_key(int $userId, string $relativePath): string
+{
+    $segments = explode('/', $relativePath);
+    if (count($segments) < 2
+        || !in_array($segments[0] ?? '', ['profile-images', 'calendar-events', 'assistant-attachments'], true)) {
+        throw new InvalidArgumentException('Choose a supported private user file category.');
+    }
+    foreach ($segments as $segment) {
+        if ($segment === '.' || $segment === '..'
+            || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/', $segment)) {
+            throw new InvalidArgumentException('Private user file paths may contain only safe file and folder names.');
+        }
+    }
+    $statement = bizcore_database()->prepare('SELECT username FROM users WHERE id = ?');
+    $statement->execute([$userId]);
+    $username = $statement->fetchColumn();
+    if (!is_string($username) || $username === '') {
+        throw new RuntimeException('The owner of this private user file could not be found.');
+    }
+    $key = bizcore_r2_user_prefix($username) . implode('/', $segments);
+    if (strlen($key) > 512) {
+        throw new InvalidArgumentException('The private user file path is too long.');
+    }
+    return $key;
+}
+
+function bizcore_storage_store_user_asset(int $userId, string $relativePath, string $contents, string $mimeType): void
+{
+    if ($contents === '' || strlen($contents) > 25 * 1024 * 1024
+        || !preg_match('#^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+$#', $mimeType)) {
+        throw new InvalidArgumentException('Private user files must have a supported size and content type.');
+    }
+    if (!bizcore_r2_is_configured()) {
+        throw new RuntimeException('Cloudflare R2 is not configured. Configure the private R2 environment before uploading user files.');
+    }
+    $key = bizcore_r2_user_asset_key($userId, $relativePath);
+    try {
+        bizcore_r2_client()->putObject([
+            'Bucket' => bizcore_r2_bucket(),
+            'Key' => $key,
+            'Body' => $contents,
+            'ContentType' => $mimeType,
+        ]);
+    } catch (Throwable $exception) {
+        throw new RuntimeException('Cloudflare R2 could not store this private user file.', 0, $exception);
+    }
+}
+
+function bizcore_storage_read_user_asset(int $userId, string $relativePath): string
+{
+    if (!bizcore_r2_is_configured()) {
+        throw new RuntimeException('Cloudflare R2 is not configured. Configure the private R2 environment before reading user files.');
+    }
+    $key = bizcore_r2_user_asset_key($userId, $relativePath);
+    try {
+        $object = bizcore_r2_client()->getObject(['Bucket' => bizcore_r2_bucket(), 'Key' => $key]);
+        return (string) $object['Body'];
+    } catch (Throwable $exception) {
+        throw new RuntimeException('Cloudflare R2 could not retrieve this private user file.', 0, $exception);
+    }
+}
+
+function bizcore_storage_delete_user_asset(int $userId, string $relativePath): void
+{
+    if (!bizcore_r2_is_configured()) {
+        throw new RuntimeException('Cloudflare R2 is not configured. Configure the private R2 environment before removing user files.');
+    }
+    $key = bizcore_r2_user_asset_key($userId, $relativePath);
+    try {
+        bizcore_r2_client()->deleteObject(['Bucket' => bizcore_r2_bucket(), 'Key' => $key]);
+    } catch (Throwable $exception) {
+        throw new RuntimeException('Cloudflare R2 could not remove this private user file.', 0, $exception);
+    }
+}
+
+function bizcore_storage_marketplace_app_prefix(string $appKey): string
+{
+    if (!preg_match('/^[a-z0-9_-]{1,50}$/', $appKey)) {
+        throw new InvalidArgumentException('Choose a valid AppZone application.');
+    }
+    $statement = bizcore_database()->prepare(
+        'SELECT mandatory, is_active, r2_prefix FROM applications WHERE app_key = ?'
+    );
+    $statement->execute([$appKey]);
+    $application = $statement->fetch();
+    $expectedPrefix = 'apps/' . $appKey . '/';
+    if (!$application || !empty($application['mandatory']) || empty($application['is_active'])
+        || (string) $application['r2_prefix'] !== $expectedPrefix) {
+        throw new RuntimeException('Only active AppZone marketplace applications have an R2 app namespace.');
+    }
+    return $expectedPrefix;
+}
+
+function bizcore_storage_marketplace_app_key(string $appKey, string $assetPath): string
+{
+    $prefix = bizcore_storage_marketplace_app_prefix($appKey);
+    if ($assetPath === '' || str_contains($assetPath, '\\') || str_starts_with($assetPath, '/')) {
+        throw new InvalidArgumentException('Choose a relative AppZone asset path.');
+    }
+    $segments = explode('/', $assetPath);
+    foreach ($segments as $segment) {
+        if ($segment === '.' || $segment === '..'
+            || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/', $segment)) {
+            throw new InvalidArgumentException('AppZone asset paths may contain only safe file and folder names.');
+        }
+    }
+    $objectKey = $prefix . implode('/', $segments);
+    if (strlen($objectKey) > 512) {
+        throw new InvalidArgumentException('The AppZone asset path is too long.');
+    }
+    return $objectKey;
+}
+
 function bizcore_storage_plan_bytes(string $plan): int
 {
     $limits = [
@@ -108,6 +238,24 @@ function bizcore_storage_quota_snapshot(int $workspaceId): array
     );
     $statement->execute([$workspaceId]);
     $used = (int) $statement->fetchColumn();
+    $privateAssetsStatement = $database->prepare(
+        'SELECT
+            (SELECT COALESCE(SUM(a.size_bytes), 0)
+             FROM event_attachments a
+             JOIN calendar_events e ON e.id = a.event_id
+             JOIN calendars c ON c.id = e.calendar_id
+             WHERE c.workspace_id = ? AND a.storage_backend = "r2")
+            + (SELECT COALESCE(SUM(a.size_bytes), 0)
+               FROM assistant_attachments a
+               JOIN assistant_messages m ON m.id = a.message_id
+               JOIN assistant_conversations c ON c.id = m.conversation_id
+               WHERE c.workspace_id = ? AND a.storage_backend = "r2")
+            + (SELECT COALESCE(SUM(p.profile_image_size), 0)
+               FROM profiles p JOIN users u ON u.id = p.user_id
+               WHERE u.active_workspace_id = ? AND p.profile_image_storage_backend = "r2")'
+    );
+    $privateAssetsStatement->execute([$workspaceId, $workspaceId, $workspaceId]);
+    $used += (int) $privateAssetsStatement->fetchColumn();
     $versionsStatement = $database->prepare(
         'SELECT COALESCE(SUM(v.size_bytes), 0)
          FROM storage_file_versions v JOIN files f ON f.id = v.file_id
@@ -146,6 +294,12 @@ function bizcore_storage_quota_snapshot(int $workspaceId): array
 
 function bizcore_storage_drives(int $userId): array
 {
+    $workspaceStatement = bizcore_database()->prepare('SELECT active_workspace_id FROM users WHERE id = ?');
+    $workspaceStatement->execute([$userId]);
+    $workspaceId = (int) $workspaceStatement->fetchColumn();
+    if ($workspaceId > 0 && !bizcore_workspace_feature_allowed($userId, $workspaceId, 'storage')) {
+        return [];
+    }
     $statement = bizcore_database()->prepare(
         'SELECT d.id, d.username, d.drive_name, d.drive_number, d.workspace_id, d.created_at, w.name AS workspace_name
          FROM storage_drives d JOIN workspaces w ON w.id = d.workspace_id
@@ -173,6 +327,12 @@ function bizcore_storage_drive(int $userId, int $driveId): array
     $drive = $statement->fetch();
     if (!$drive) {
         throw new RuntimeException('That drive is not available to your account.');
+    }
+    $activeWorkspaceStatement = bizcore_database()->prepare('SELECT active_workspace_id FROM users WHERE id = ?');
+    $activeWorkspaceStatement->execute([$userId]);
+    if ((int) $activeWorkspaceStatement->fetchColumn() === (int) $drive['workspace_id']
+        && !bizcore_workspace_feature_allowed($userId, (int) $drive['workspace_id'], 'storage')) {
+        throw new RuntimeException('Your Host has disabled Storage access for this workspace account.');
     }
     return $drive;
 }
@@ -356,8 +516,8 @@ function bizcore_storage_prepare_upload(
         }
         $safeObjectName = $reservationId . '.' . $extension;
         $folderPart = $folderId === null ? 'root' : (string) $folderId;
-        $objectKey = 'users/' . $drive['username'] . '/drives/' . $drive['drive_name']
-            . '/files/' . $folderPart . '/' . $safeObjectName;
+        $objectKey = bizcore_r2_drive_files_prefix((string) $drive['username'], (string) $drive['drive_name'])
+            . $folderPart . '/' . $safeObjectName;
         $now = gmdate('Y-m-d H:i:s');
         $expiresAt = gmdate('Y-m-d H:i:s', time() + 900);
         $database->prepare(
@@ -664,6 +824,13 @@ function bizcore_storage_file(int $fileId): ?array
 
 function bizcore_storage_permission_for_file(int $userId, array $file): ?string
 {
+    $activeWorkspaceStatement = bizcore_database()->prepare('SELECT active_workspace_id FROM users WHERE id = ?');
+    $activeWorkspaceStatement->execute([$userId]);
+    $activeWorkspaceId = (int) $activeWorkspaceStatement->fetchColumn();
+    if ($activeWorkspaceId === (int) $file['workspace_id']
+        && !bizcore_workspace_feature_allowed($userId, $activeWorkspaceId, 'storage')) {
+        return null;
+    }
     if ((int) $file['owner_user_id'] === $userId) {
         return 'owner';
     }
@@ -1284,8 +1451,8 @@ function bizcore_storage_file_versions(int $userId, int $fileId): array
 
 function bizcore_storage_new_object_key(array $drive, ?int $folderId, string $extension): string
 {
-    return 'users/' . $drive['username'] . '/drives/' . $drive['drive_name']
-        . '/files/' . ($folderId === null ? 'root' : (string) $folderId) . '/'
+    return bizcore_r2_drive_files_prefix((string) $drive['username'], (string) $drive['drive_name'])
+        . ($folderId === null ? 'root' : (string) $folderId) . '/'
         . bin2hex(random_bytes(16)) . '.' . $extension;
 }
 
